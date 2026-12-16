@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Input, Textarea } from "../ui/heroui";
 import type { GridRect } from "./gridLayout";
+import { apiFetch } from "../telemetry";
 
 const AREAS_KEY = "reservation-by-table:areas";
 const FLOORPLAN_KEY = "reservation-floorplan:layout";
@@ -474,11 +475,11 @@ function ReservationBookingFlow({
       setApiError("");
       try {
         const [preferencesRes, layoutRes] = await Promise.all([
-          fetch(`${baseUrl}/public/reservations/preferences/${companyIdOrSlug}`, {
+          apiFetch(`${baseUrl}/public/reservations/preferences/${companyIdOrSlug}`, {
             headers: { Accept: "application/json" },
             signal: controller.signal,
           }),
-          fetch(`${baseUrl}/public/reservations/layout/${companyIdOrSlug}`, {
+          apiFetch(`${baseUrl}/public/reservations/layout/${companyIdOrSlug}`, {
             headers: { Accept: "application/json" },
             signal: controller.signal,
           }),
@@ -564,7 +565,7 @@ function ReservationBookingFlow({
       url.searchParams.set("tableId", nextTableId);
       url.searchParams.set("from", date);
       url.searchParams.set("to", date);
-      const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+      const res = await apiFetch(url.toString(), { headers: { Accept: "application/json" } });
       if (!res.ok) throw new Error(await getResponseError(res));
 
       const slots = (await parseListResponse(res)) as ReservationSlot[];
@@ -607,7 +608,7 @@ function ReservationBookingFlow({
         downpaymentAmount: selectedRate.downpayment,
       };
 
-      const res = await fetch(`${baseUrl}/reservations`, {
+      const res = await apiFetch(`${baseUrl}/reservations`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -881,10 +882,10 @@ function ReservationConfirmationScreen({
       try {
         setError("");
         const [confirmationRes, paymentRes] = await Promise.all([
-          fetch(`${baseUrl}/public/reservations/confirmation/${slotId}`, {
+          apiFetch(`${baseUrl}/public/reservations/confirmation/${slotId}`, {
             headers: { Accept: "application/json" },
           }),
-          fetch(`${baseUrl}/public/reservations/${slotId}/payment`, {
+          apiFetch(`${baseUrl}/public/reservations/${slotId}/payment`, {
             headers: { Accept: "application/json" },
           }),
         ]);

@@ -16,6 +16,7 @@ import {
 } from "@heroui/react";
 import type { RadioProps } from "@heroui/react";
 import { Input, Select, Textarea } from "../ui/heroui";
+import { apiFetch } from "../telemetry";
 
 type CustomRadioProps = RadioProps & { media?: React.ReactNode };
 
@@ -182,7 +183,7 @@ export default function ReservationApp() {
       setAreasLoading(true);
       setError("");
       try {
-        const res = await fetch(`${baseUrl}/public/reservations/preferences/${companyId}`, {
+        const res = await apiFetch(`${baseUrl}/public/reservations/preferences/${companyId}`, {
           headers: { Accept: "application/json" },
           signal: controller.signal,
         });
@@ -229,7 +230,7 @@ export default function ReservationApp() {
         url.searchParams.set("from", date);
         url.searchParams.set("to", date);
         url.searchParams.set("areaId", areaId);
-        const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+        const res = await apiFetch(url.toString(), { headers: { Accept: "application/json" } });
         if (!res.ok) {
           throw new Error(`Failed to load slots: ${res.status}`);
         }
@@ -322,7 +323,7 @@ export default function ReservationApp() {
         customerMobileNumber: phone.trim(),
         customerEmail: email.trim() || undefined,
       };
-      const res = await fetch(`${baseUrl}/reservations`, {
+      const res = await apiFetch(`${baseUrl}/reservations`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

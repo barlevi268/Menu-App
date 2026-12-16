@@ -5,6 +5,7 @@ import type {
   ProductAddOnGroup,
   ProductOptionGroup,
 } from "./types";
+import { apiFetch } from "../telemetry";
 
 const normalizeText = (value: unknown, fallback = "") => {
   if (typeof value === "string") {
@@ -309,7 +310,7 @@ export const fetchPosMenuCatalog = async (
   companyId: string | null;
 }> => {
   const path = `${baseUrl}/public/customer-menu/${companyIdOrSlug}`;
-  const res = await fetch(path, { headers: { Accept: "application/json" } });
+  const res = await apiFetch(path, { headers: { Accept: "application/json" } });
   if (!res.ok) {
     throw new Error(`Failed to fetch menu: ${res.status}`);
   }

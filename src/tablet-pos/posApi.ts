@@ -1,3 +1,5 @@
+import { apiFetch } from "../telemetry";
+
 const buildUrl = (baseUrl: string, path: string) =>
   `${baseUrl.replace(/\/+$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
 
@@ -38,7 +40,7 @@ const requestJson = async <T>(
   url: string,
   init?: RequestInit
 ): Promise<T> => {
-  const res = await fetch(url, init);
+  const res = await apiFetch(url, init);
   if (!res.ok) {
     throw new Error(await readErrorMessage(res));
   }

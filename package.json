@@ -10,9 +10,11 @@
   "dependencies": {
     "@heroui/react": "2.6.11",
     "@heroui/theme": "2.4.5",
+    "@orda/logger": "file:vendor/orda-logger-0.1.0.tgz",
     "appwrite": "^18.1.1",
     "framer-motion": "^12.23.24",
     "lucide-react": "^0.292.0",
+    "posthog-js": "1.462.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-router-dom": "^6.30.2",

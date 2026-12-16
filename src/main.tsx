@@ -3,6 +3,9 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { HeroUIProvider } from "@heroui/react";
 import "./index.css";
+// Before the pages, so errors thrown while the app starts are reported too (TELEMETRY.md).
+import { logger } from "./telemetry";
+import { TelemetryErrorBoundary } from "@orda/logger/react";
 import FormFillApp from "./forms/FormFillApp";
 import MenuApp from "./menu/MenuApp";
 import ReservationApp from "./reservations/ReservationApp";
@@ -62,13 +65,33 @@ function App() {
   );
 }
 
+// Shown when a page fails to render; the error is reported and the guest can try again.
+function CrashScreen({ reset }: { reset: () => void }) {
+  return (
+    <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+      <p className="text-lg font-semibold">Something went wrong on this page.</p>
+      <p className="text-sm opacity-70">Please try again. If it keeps happening, reload the page.</p>
+      <div className="flex gap-3">
+        <button type="button" className="min-h-12 rounded-xl border px-5 font-medium active:opacity-70" onClick={reset}>
+          Try again
+        </button>
+        <button type="button" className="min-h-12 rounded-xl border px-5 font-medium active:opacity-70" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </div>
+    </div>
+  );
+}
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <HeroUIProvider>
-      <GlobalInputSpaceFix />
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </HeroUIProvider>
+    <TelemetryErrorBoundary logger={logger} context={{ module: "page" }} fallback={({ reset }) => <CrashScreen reset={reset} />}>
+      <HeroUIProvider>
+        <GlobalInputSpaceFix />
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </HeroUIProvider>
+    </TelemetryErrorBoundary>
   </React.StrictMode>
 );

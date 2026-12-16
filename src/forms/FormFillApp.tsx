@@ -15,6 +15,7 @@ import {
 } from "@heroui/react";
 import { parseDate } from "@internationalized/date";
 import { Input, Select, Textarea } from "../ui/heroui";
+import { apiFetch } from "../telemetry";
 
 type FormField = {
   id: string;
@@ -91,7 +92,7 @@ export default function FormFillApp() {
           identifierType === "slug"
             ? `${baseUrl}/forms/slug/${identifier}`
             : `${baseUrl}/forms/${identifier}`;
-        const res = await fetch(url, {
+        const res = await apiFetch(url, {
           headers: { Accept: "application/json" },
           signal: controller.signal,
         });
@@ -299,7 +300,7 @@ export default function FormFillApp() {
 
     try {
       setSubmitting(true);
-      const res = await fetch(submitUrl, {
+      const res = await apiFetch(submitUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ values: payloadValues }),

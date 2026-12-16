@@ -24,6 +24,7 @@ import OrderDetailsPanel, { type DispatchOption } from './components/OrderDetail
 import OrderSuccessPanel from './components/OrderSuccessPanel';
 import OrderStatusPanel from './components/OrderStatusPanel';
 import { useCustomerOrder } from './hooks/useCustomerOrder';
+import { apiFetch, logger } from "../telemetry";
 
 const logoImgSrc =
   'https://fra.cloud.appwrite.io/v1/storage/buckets/687dd5ef002a30eca0f9/files/687e5635002794eeec27/view?project=67d54dea00199fd0947e&mode=admin';
@@ -706,7 +707,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
       customerMobileNumber: orderState.customer.phone.trim() || undefined,
     };
 
-    const res = await fetch(`${baseUrl}/reservations`, {
+    const res = await apiFetch(`${baseUrl}/reservations`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -824,7 +825,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         draftPayload.customerId = reservationId;
       }
 
-      const draftRes = await fetch(`${baseUrl}/public/customer-orders`, {
+      const draftRes = await apiFetch(`${baseUrl}/public/customer-orders`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -863,7 +864,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         submitPayload.reservationCustomerId = reservationId;
       }
 
-      const submitRes = await fetch(`${baseUrl}/public/customer-orders/${draftId}`, {
+      const submitRes = await apiFetch(`${baseUrl}/public/customer-orders/${draftId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -927,7 +928,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
       setStatusError(null);
       setIsStatusLoading(true);
       try {
-        const res = await fetch(`${baseUrl}/public/customer-orders/${targetId}/status`, {
+        const res = await apiFetch(`${baseUrl}/public/customer-orders/${targetId}/status`, {
           headers: { Accept: 'application/json' },
         });
         if (!res.ok) {
@@ -1017,7 +1018,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     async (targetId: string) => {
       if (paymentLink) return;
       try {
-        const res = await fetch(`${baseUrl}/public/customer-orders/${targetId}`, {
+        const res = await apiFetch(`${baseUrl}/public/customer-orders/${targetId}`, {
           headers: { Accept: 'application/json' },
         });
         if (!res.ok) return;
@@ -1536,6 +1537,10 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
 
   useEffect(() => {
     const fetchProducts = async () => {
+      // Set once the server answered: a failure after that is a menu problem, not the network
+      // (5xx and network failures are reported by apiFetch).
+      let answered = false;
+      let reported = false;
       try {
         if (!hasHydratedFromCacheRef.current) {
           setIsLoading(true);
@@ -1549,12 +1554,19 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         requestCompanyIdRef.current = requestCompanyId;
         const companyIdOrSlug = requestCompanyId ?? import.meta.env.VITE_COMPANY_ID ?? '';
         const path = `${baseUrl}/public/customer-menu/${companyIdOrSlug}`;
-        const res = await fetch(path, { headers: { Accept: 'application/json' } });
+        const res = await apiFetch(path, { headers: { Accept: 'application/json' } });
+        answered = true;
         if (!res.ok) {
+          if (res.status === 404) {
+            reported = true;
+            logger.warn('Menu not found', { module: 'menu', operation: 'menu.load', errorCode: 'MENU_NOT_FOUND' });
+          }
           throw new Error(`Failed to fetch products: ${res.status}`);
         }
         const contentType = res.headers.get('content-type') || '';
         if (!contentType.includes('application/json')) {
+          reported = true;
+          logger.warn('Menu response was not JSON', { module: 'menu', operation: 'menu.load', errorCode: 'MENU_INVALID_RESPONSE' });
           const bodyText = await res.text();
           throw new Error(`Expected JSON but received: ${bodyText.slice(0, 120)}...`);
         }
@@ -1569,7 +1581,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         if (customerOrdersMode && companyIdOrSlug) {
           const orderPrefsPath = `${baseUrl}/public/customer-orders/preferences/${companyIdOrSlug}`;
           try {
-            const orderPrefsRes = await fetch(orderPrefsPath, {
+            const orderPrefsRes = await apiFetch(orderPrefsPath, {
               headers: { Accept: 'application/json' },
             });
             if (orderPrefsRes.ok) {
@@ -1614,6 +1626,9 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         trackMenuViewed(resolvedCompanyId);
       } catch (error) {
         console.error('Failed to fetch products:', error);
+        if (answered && !reported && !(error instanceof Error && error.message.startsWith('Failed to fetch products'))) {
+          logger.captureException(error, { module: 'menu', operation: 'menu.load', errorCode: 'MENU_LOAD_FAILED' });
+        }
         setMenuError(true);
         setProducts([]);
         setMenuCategories([]);
