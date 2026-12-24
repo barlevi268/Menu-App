@@ -1,7 +1,13 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Pointer, Settings } from 'lucide-react';
-import themeClasses from './themeClasses';
+import { Settings } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
+import MenuBrand from './components/MenuBrand';
+import { getMenuTheme } from './utils/menuTheme';
+import { buildMenuMeta, cleanText, isMenuPreferences, mergeMenuPreferences } from './utils/menuPreferences';
+import OrderMenu from './components/OrderMenu';
+import { getBagIssues, productKey } from './utils/bag';
+import { isActiveOrderStatus } from './utils/orderStatus';
+import './order.css';
 import type {
   CategoryGroup,
   MenuAddOnGroup,
@@ -24,20 +30,11 @@ import OrderDetailsPanel, { type DispatchOption } from './components/OrderDetail
 import OrderSuccessPanel from './components/OrderSuccessPanel';
 import OrderStatusPanel from './components/OrderStatusPanel';
 import { useCustomerOrder } from './hooks/useCustomerOrder';
-import { apiFetch, logger } from "../telemetry";
+import { apiFetch, logger } from '../telemetry';
 
-const logoImgSrc =
-  'https://fra.cloud.appwrite.io/v1/storage/buckets/687dd5ef002a30eca0f9/files/687e5635002794eeec27/view?project=67d54dea00199fd0947e&mode=admin';
-
-const MENU_CACHE_VERSION = 1;
-const MENU_CACHE_PREFIX = 'menu-cache-v1';
+const MENU_CACHE_VERSION = 2;
+const MENU_CACHE_PREFIX = 'menu-cache-v2';
 const MENU_IMAGE_CACHE = 'menu-images-v1';
-const ACTIVE_ORDER_STATUSES = new Set([
-  'received',
-  'accepted',
-  'processing',
-  'in delivery',
-]);
 const DEFAULT_DISPATCH_OPTIONS: DispatchOption[] = [
   { key: 'Pickup', label: 'Pickup', requiresAddress: false },
   { key: 'Delivery', label: 'Delivery', requiresAddress: true },
@@ -56,13 +53,13 @@ const getDispatchDisplayLabel = (key: string) => {
 };
 
 const parseDispatchOptions = (preferences: MenuPreferences | null): DispatchOption[] => {
-  const dispatchMap = preferences?.dispatchTyeps ?? preferences?.dispatchTypes;
+  const dispatchMap = preferences?.dispatchTypes ?? preferences?.dispatchTyeps;
   if (!dispatchMap || typeof dispatchMap !== 'object') {
     return DEFAULT_DISPATCH_OPTIONS;
   }
 
   const parsed = Object.entries(dispatchMap)
-    .filter(([, config]) => config?.enabled !== false)
+    .filter(([, config]) => config && config.enabled !== false)
     .map(([key, config]) => {
       const rawLocations = config?.locations;
       const locationValues = Array.isArray(rawLocations)
@@ -90,9 +87,15 @@ const parseDispatchOptions = (preferences: MenuPreferences | null): DispatchOpti
         presetLocations,
       };
     })
-    .filter((option) => option.key.length > 0);
+    .filter(option => option.key.length > 0 &&
+      (option.key.toLowerCase() !== 'presetdelivery' || option.presetLocations.length > 0));
 
-  return parsed.length > 0 ? parsed : DEFAULT_DISPATCH_OPTIONS;
+  if (parsed.filter(option => option.label === 'Delivery').length > 1) {
+    parsed.forEach(option => {
+      if (option.key.toLowerCase() === 'presetdelivery') option.label = 'Delivery to a listed location';
+    });
+  }
+  return parsed;
 };
 
 type MenuAppProps = {
@@ -111,8 +114,8 @@ type MenuCachePayload = {
   items: MenuItem[];
 };
 
-const getMenuCacheKey = (companyKey: string | null) =>
-  `${MENU_CACHE_PREFIX}:${companyKey ?? 'default'}`;
+const getMenuCacheKey = (companyKey: string | null, ordering: boolean) =>
+  `${MENU_CACHE_PREFIX}:${ordering ? 'order' : 'menu'}:${companyKey ?? 'default'}`;
 
 const readMenuCache = (cacheKey: string): MenuCachePayload | null => {
   if (typeof window === 'undefined') return null;
@@ -140,8 +143,7 @@ const writeMenuCache = (cacheKey: string, payload: MenuCachePayload) => {
 
 const collectImageUrls = (
   items: MenuItem[],
-  preferences: MenuPreferences | null,
-  fallbackLogoUrl?: string | null
+  preferences: MenuPreferences | null
 ) => {
   const urls = new Set<string>();
   items.forEach((item) => {
@@ -150,7 +152,6 @@ const collectImageUrls = (
 
   if (preferences?.coverPhotoUrl) urls.add(preferences.coverPhotoUrl);
   if (preferences?.logoUrl) urls.add(preferences.logoUrl);
-  if (fallbackLogoUrl) urls.add(fallbackLogoUrl);
 
   if (preferences?.menuTypes) {
     Object.values(preferences.menuTypes).forEach((menuType) => {
@@ -209,7 +210,22 @@ const getReservationPaxFromQuery = () => {
 const getActiveOrderStorageKey = (companyId?: string | null) =>
   companyId ? `customer-order:active:${companyId}` : 'customer-order:active:pending';
 
-const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
+export default function MenuApp({ customerOrdersMode = false }: MenuAppProps) {
+  const location = useLocation();
+  const companyKey = getCompanyIdFromPath() ?? import.meta.env.VITE_COMPANY_ID ?? null;
+  return (
+    <MenuExperience
+      key={`${customerOrdersMode}:${location.pathname}${location.search}`}
+      customerOrdersMode={customerOrdersMode}
+      requestCompanyId={companyKey}
+    />
+  );
+}
+
+function MenuExperience({ customerOrdersMode, requestCompanyId }: {
+  customerOrdersMode: boolean;
+  requestCompanyId: string | null;
+}) {
   const baseUrl = useMemo(
     () => import.meta.env.VITE_API_BASE_URL || 'https://api.orda.co',
     []
@@ -223,27 +239,38 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   const [products, setProducts] = useState<MenuItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [menuError, setMenuError] = useState(false);
-  const [menuCategories, setMenuCategories] = useState<MenuCategory[]>([]);
-  const [categoryGroups, setCategoryGroups] = useState<CategoryGroup[]>([]);
-  const [themeColor, setThemeColor] = useState('amber');
-  const [coverPhotoUrl, setCoverPhotoUrl] = useState<string | null>(null);
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [footerText, setFooterText] = useState<string | null>(null);
   const [companyName, setCompanyName] = useState<string | null>(null);
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [loadedImages, setLoadedImages] = useState<Set<string>>(new Set());
-  const [darkMode, setDarkMode] = useState(false);
-  const [showPriceRange, setShowPriceRange] = useState(true);
-  const [expandOptions, setExpandOptions] = useState(false);
-  const [paperView, setPaperView] = useState(false);
-  const [menuPreferences, setMenuPreferences] = useState<MenuPreferences | null>(null);
+  const [apiPreferences, setApiPreferences] = useState<MenuPreferences | null>(null);
+  const [previewPreferences, setPreviewPreferences] = useState<MenuPreferences | null>(null);
+  const menuPreferences = useMemo(
+    () => mergeMenuPreferences(apiPreferences, previewPreferences),
+    [apiPreferences, previewPreferences]
+  );
+  const { categories: menuCategories, groups: categoryGroups } = useMemo(
+    () => buildMenuMeta(products, menuPreferences),
+    [products, menuPreferences.categories, menuPreferences.menuTypes]
+  );
+  const { color, foreground } = getMenuTheme(menuPreferences.themeColor);
+  const logoUrl = cleanText(menuPreferences.logoUrl) || null;
+  const coverPhotoUrl = cleanText(menuPreferences.coverPhotoUrl) || null;
+  const footerText = cleanText(menuPreferences.footerText);
+  const contactPhone = cleanText(menuPreferences.resturantPhone);
+  const dialNumber = contactPhone.replace(/[^+\d]/g, '');
+  const darkMode = menuPreferences.darkMode === true;
+  const expandOptions = menuPreferences.expandOptions === true;
+  const paperView = menuPreferences.paperView === true;
+  const showPriceRange = menuPreferences.showPriceRange !== false;
   const [imageOverrides, setImageOverrides] = useState<Record<string, string>>({});
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
-  const [selectedGallery, setSelectedGallery] = useState<{ name: string; images: string[] } | null>(null);
+  const [selectedGalleryId, setSelectedGalleryId] = useState<string | null>(null);
   const [galleryImageIndex, setGalleryImageIndex] = useState(0);
   const [galleryImageViewerVisible, setGalleryImageViewerVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [showMenuScrollHint, setShowMenuScrollHint] = useState(false);
+  const [editingItem, setEditingItem] = useState<OrderItem | null>(null);
+  const [justAdded, setJustAdded] = useState<{ name: string } | null>(null);
+  const [submittedTotal, setSubmittedTotal] = useState(0);
 
   const categoryButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const categoryHeaderRefs = useRef<Record<string, HTMLHeadingElement | null>>({});
@@ -251,15 +278,10 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   const isAutoScrollingRef = useRef(false);
   const statusRequestRef = useRef(false);
   const statusCheckRef = useRef<string | null>(null);
-  const menuScrollHintTimeoutRef = useRef<number | null>(null);
-  const hasShownMenuScrollHintRef = useRef(false);
   const hasHydratedFromCacheRef = useRef(false);
   const hydratedCacheKeyRef = useRef<string | null>(null);
-  const requestCompanyIdRef = useRef<string | null>(null);
   const imageOverridesRef = useRef<Record<string, string>>({});
   const companyDetailsRef = useRef<any | null>(null);
-  const menuPreferencesRef = useRef<MenuPreferences | null>(null);
-  const productsRef = useRef<MenuItem[]>([]);
 
   const orderedCategoryIds = useMemo(
     () => menuCategories.filter((c) => c.id !== 'all').map((c) => c.id),
@@ -295,18 +317,19 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     () => orderState.items.reduce((sum, item) => sum + item.quantity, 0),
     [orderState.items]
   );
+  const canOrder = Boolean(companyId && !menuError && dispatchOptions.length > 0);
   const ongoingStatus = statusData?.status ?? null;
-  const normalizedOngoingStatus = ongoingStatus?.trim().toLowerCase() ?? null;
-  const hasOngoingOrder = Boolean(
-    orderId && normalizedOngoingStatus && ACTIVE_ORDER_STATUSES.has(normalizedOngoingStatus)
-  );
+  const hasOngoingOrder = Boolean(orderId && isActiveOrderStatus(ongoingStatus));
+  const bagIssues = useMemo(() => getBagIssues(orderState.items, products), [orderState.items, products]);
   const statusLink = useMemo(() => {
     if (!orderId || typeof window === 'undefined') return null;
     const url = new URL(window.location.href);
-    url.pathname = `/o/${orderId}`;
+    url.pathname = `/o/${encodeURIComponent(orderId)}`;
     url.search = '';
+    const company = requestCompanyId ?? companyId;
+    if (company) url.searchParams.set('companyId', company);
     return url.toString();
-  }, [orderId]);
+  }, [orderId, requestCompanyId, companyId]);
 
   const getStoredActiveOrderId = React.useCallback(() => {
     if (typeof window === 'undefined') return null;
@@ -362,15 +385,15 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   }, [orderStage, submitError]);
 
   useEffect(() => {
-    if (
-      customerOrdersMode &&
-      orderStage !== 'menu' &&
-      orderStage !== 'status' &&
-      orderState.items.length === 0
-    ) {
-      setOrderStage('menu');
+    if (hasOngoingOrder && (orderStage === 'summary' || orderStage === 'details')) {
+      setOrderStage('status');
+      return;
     }
-  }, [customerOrdersMode, orderStage, orderState.items.length]);
+    if (orderStage === 'details' && !isSubmittingOrder &&
+        (!canOrder || orderState.items.length === 0 || bagIssues.size > 0)) {
+      setOrderStage('summary');
+    }
+  }, [orderStage, orderState.items.length, bagIssues, isSubmittingOrder, hasOngoingOrder, canOrder]);
 
   useEffect(() => {
     if (!customerOrdersMode) return;
@@ -388,7 +411,8 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     }
   }, [customerOrdersMode, setStoredActiveOrderId]);
 
-  const STICKY_OFFSET = 130;
+  const STICKY_OFFSET = customerOrdersMode ? 118 : 130;
+  const scrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   const scrollToCategoryHeader = (id: string) => {
     if (id === 'all') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -396,9 +420,11 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     }
     const el = categoryHeaderRefs.current[id];
     if (!el) return;
-    const y = el.getBoundingClientRect().top + window.scrollY - STICKY_OFFSET;
+    const nav = categoryButtonRefs.current[id]?.closest('nav');
+    const offset = nav?.offsetHeight ?? STICKY_OFFSET;
+    const y = el.getBoundingClientRect().top + window.scrollY - offset - 12;
     isAutoScrollingRef.current = true;
-    window.scrollTo({ top: y, behavior: 'smooth' });
+    window.scrollTo({ top: y, behavior: scrollBehavior });
     window.setTimeout(() => {
       isAutoScrollingRef.current = false;
     }, 600);
@@ -407,6 +433,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   useEffect(() => {
     let ticking = false;
     const handle = () => {
+      ticking = false;
       if (isAutoScrollingRef.current) return;
       const offset = STICKY_OFFSET + 8;
       let candidateAbove: { id: string; dist: number } | null = null;
@@ -429,24 +456,6 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         setSelectedCategory(nextId);
       }
 
-      if (
-        customerOrdersMode &&
-        orderStage === 'menu' &&
-        !hasShownMenuScrollHintRef.current &&
-        window.scrollY > 0
-      ) {
-        hasShownMenuScrollHintRef.current = true;
-        if (menuScrollHintTimeoutRef.current) {
-          window.clearTimeout(menuScrollHintTimeoutRef.current);
-        }
-        menuScrollHintTimeoutRef.current = window.setTimeout(() => {
-          setShowMenuScrollHint(true);
-          menuScrollHintTimeoutRef.current = window.setTimeout(() => {
-            setShowMenuScrollHint(false);
-          }, 4000);
-        }, 500);
-      }
-      ticking = false;
     };
 
     const onScroll = () => {
@@ -468,10 +477,13 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
 
   useEffect(() => {
     const btn = categoryButtonRefs.current[selectedCategory];
-    if (btn && typeof btn.scrollIntoView === 'function') {
-      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    if (btn && customerOrdersMode && btn.parentElement) {
+      const bar = btn.parentElement;
+      bar.scrollTo({ left: btn.offsetLeft - (bar.clientWidth - btn.offsetWidth) / 2, behavior: scrollBehavior });
+    } else {
+      btn?.scrollIntoView({ behavior: scrollBehavior, inline: 'center', block: 'nearest' });
     }
-  }, [selectedCategory]);
+  }, [selectedCategory, customerOrdersMode, scrollBehavior]);
 
   const postPublicEvent = React.useCallback(
     async (payload: Record<string, unknown>) => {
@@ -655,9 +667,9 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
       });
     });
 
-    return relaxedMatched.map((line, index) => {
+    return relaxedMatched.map((line) => {
       if (line.customerOrderLineId) return line;
-      const fallback = draftLines[index];
+      const fallback = available.shift();
       const fallbackId = fallback ? getDraftLineId(fallback) : null;
       if (!fallbackId) return line;
       return { ...line, customerOrderLineId: fallbackId };
@@ -735,6 +747,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   ]);
 
   useEffect(() => {
+    if (!customerOrdersMode || isLoading || !companyId) return;
     const selected = dispatchOptions.find(
       (option) => option.key === orderState.customer.dispatchType
     );
@@ -766,12 +779,16 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         });
       }
     }
-  }, [dispatchOptions, orderActions, orderState.customer.dispatchInfo, orderState.customer.dispatchType]);
+  }, [dispatchOptions, orderActions, orderState.customer.dispatchInfo, orderState.customer.dispatchType, isLoading, customerOrdersMode, companyId]);
 
   const handleSubmitOrder = React.useCallback(async () => {
-    if (isSubmittingOrder) return;
+    if (isSubmittingOrder || hasOngoingOrder || bagIssues.size) return;
     setSubmitError(null);
 
+    if (!canOrder) {
+      setSubmitError('Online ordering is currently unavailable.');
+      return;
+    }
     if (!companyId) {
       setSubmitError('Missing company information. Please refresh the page.');
       return;
@@ -791,6 +808,10 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     const dispatchNotes = dispatchInfo.notes.trim();
     if (!customerName || !customerPhone) {
       setSubmitError('Please enter your name and phone number.');
+      return;
+    }
+    if (!selectedDispatchOption) {
+      setSubmitError('Please choose how to receive your order.');
       return;
     }
     if (requiresDispatchAddress && !dispatchAddress) {
@@ -877,14 +898,16 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         throw new Error(await getResponseError(submitRes));
       }
 
-      const submitData = await submitRes.json();
+      // The server has received the order. A missing payment link must never prompt a second order.
+      const submitData = await submitRes.json().catch(() => null);
       const resolvedOrderId = submitData?.id ?? draftId;
-      const paymentUrl = submitData?.payment?.paymentLink ?? submitData?.paymentLink ?? null;
-
-      if (!paymentUrl) {
-        throw new Error('Payment link was not returned. Please try again.');
-      }
-
+      const paymentUrl = submitData?.payment?.paymentLink ?? submitData?.payment?.payment_link ?? submitData?.paymentLink ?? null;
+      setSubmittedTotal(totalAmount);
+      orderActions.clearItems();
+      orderActions.updateCustomer({
+        notes: '',
+        dispatchInfo: { ...orderState.customer.dispatchInfo, notes: '' },
+      });
       setOrderId(resolvedOrderId);
       setPaymentLink(paymentUrl);
       setStoredActiveOrderId(resolvedOrderId);
@@ -893,7 +916,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         updatedAt: submitData?.updatedAt ?? new Date().toISOString(),
         paymentStatus: submitData?.payment?.status ?? null,
         paymentAmount:
-          typeof submitData?.payment?.amount === 'number' ? submitData.payment.amount : null,
+          typeof submitData?.payment?.amount === 'number' ? submitData.payment.amount : totalAmount,
         paymentLink: paymentUrl,
       });
       setOrderStage('success');
@@ -907,9 +930,14 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   }, [
     baseUrl,
     companyId,
+    canOrder,
     createReservationCustomer,
     dispatchOptions,
     isSubmittingOrder,
+    bagIssues,
+    hasOngoingOrder,
+    orderActions.clearItems,
+    orderActions.updateCustomer,
     orderState.items,
     orderState.customer,
     orderTotal,
@@ -942,14 +970,14 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
           data?.paymentLink ??
           null;
 
-        setStatusData({
-          status: data?.status ?? null,
-          updatedAt: data?.updatedAt ?? null,
-          paymentStatus: paymentFromStatus?.status ?? null,
-          paymentAmount:
-            typeof paymentFromStatus?.amount === 'number' ? paymentFromStatus.amount : null,
-          paymentLink: paymentUrl,
-        });
+        setStatusData(prev => ({
+          status: data?.status ?? prev?.status ?? null,
+          updatedAt: data?.updatedAt ?? prev?.updatedAt ?? null,
+          paymentStatus: paymentFromStatus?.status ?? prev?.paymentStatus ?? null,
+          paymentAmount: typeof paymentFromStatus?.amount === 'number'
+            ? paymentFromStatus.amount : prev?.paymentAmount ?? null,
+          paymentLink: paymentUrl ?? prev?.paymentLink ?? null,
+        }));
 
         if (paymentUrl) {
           setPaymentLink(paymentUrl);
@@ -968,51 +996,24 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     [baseUrl]
   );
 
-  const clearLocalOrderState = React.useCallback(() => {
-    const defaultDispatch = dispatchOptions[0] ?? DEFAULT_DISPATCH_OPTIONS[0];
-    orderActions.clearItems();
-    orderActions.updateCustomer({
-      name: '',
-      phone: '',
-      notes: '',
-      dispatchType: defaultDispatch.key,
-      dispatchInfo: {
-        address: defaultDispatch.presetLocations?.[0]?.address ?? '',
-        notes: '',
-      },
-    });
-    setOrderId(null);
-    setPaymentLink(null);
-    setStatusData(null);
-    setOrderStage('menu');
-    clearStoredActiveOrderId();
-  }, [dispatchOptions, orderActions, clearStoredActiveOrderId]);
-
-  const checkExistingOrderStatus = React.useCallback(
-    async (existingId: string) => {
-      const data = await fetchOrderStatus(existingId);
-      const status = data?.status ?? null;
-      const normalizedStatus =
-        typeof status === 'string' ? status.trim().toLowerCase() : null;
-      if (!status) return;
-      if (!normalizedStatus || !ACTIVE_ORDER_STATUSES.has(normalizedStatus)) {
-        clearLocalOrderState();
-        return;
-      }
-      setOrderId(existingId);
-    },
-    [fetchOrderStatus, clearLocalOrderState]
-  );
-
   useEffect(() => {
-    if (!customerOrdersMode) return;
-    if (orderStage !== 'menu') return;
+    if (!customerOrdersMode || !companyId || orderStage !== 'menu') return;
+    if (orderId && ongoingStatus && !hasOngoingOrder) {
+      clearStoredActiveOrderId();
+      setOrderId(null);
+      setStatusData(null);
+      setPaymentLink(null);
+      return;
+    }
     const storedId = getStoredActiveOrderId();
-    if (!storedId) return;
-    if (statusCheckRef.current === storedId) return;
+    if (!storedId || statusCheckRef.current === storedId || hasOngoingOrder) return;
     statusCheckRef.current = storedId;
-    void checkExistingOrderStatus(storedId);
-  }, [customerOrdersMode, orderStage, getStoredActiveOrderId, checkExistingOrderStatus]);
+    void fetchOrderStatus(storedId).then(data => {
+      if (data?.status && !isActiveOrderStatus(data.status)) clearStoredActiveOrderId();
+      else if (data?.status) setOrderId(storedId);
+    });
+  }, [customerOrdersMode, companyId, orderStage, orderId, ongoingStatus, hasOngoingOrder,
+    getStoredActiveOrderId, clearStoredActiveOrderId, fetchOrderStatus]);
 
   const fetchOrderInfo = React.useCallback(
     async (targetId: string) => {
@@ -1035,14 +1036,6 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   useEffect(() => {
     imageOverridesRef.current = imageOverrides;
   }, [imageOverrides]);
-
-  useEffect(() => {
-    menuPreferencesRef.current = menuPreferences;
-  }, [menuPreferences]);
-
-  useEffect(() => {
-    productsRef.current = products;
-  }, [products]);
 
   useEffect(() => {
     return () => {
@@ -1131,14 +1124,6 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     return String(value).trim() || fallback;
   };
 
-  const formatLabel = (value: string) => {
-    return value
-      .replace(/[-_]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/\b\w/g, (char) => char.toUpperCase());
-  };
-
   const normalizeId = (value: unknown) => {
     if (typeof value === 'string') return value.trim();
     if (typeof value === 'number') return String(value);
@@ -1169,6 +1154,9 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     if (!raw || typeof raw !== 'object') return null;
     const id = normalizeId(raw.id);
     if (!id) return null;
+    const min = raw.minSelect ?? raw.minOptions;
+    const max = raw.maxSelect ?? raw.maxOptions;
+    const defaults = Array.isArray(raw.preselectedItems) ? raw.preselectedItems : [];
     const nestedItemsRaw = raw.addOnItems ?? raw.add_on_items ?? raw.items ?? [];
     const nestedItems = (Array.isArray(nestedItemsRaw) ? nestedItemsRaw : [])
       .map((item) => normalizeAddOnItem(item))
@@ -1181,8 +1169,9 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
       id,
       groupName: normalizeGroupName(raw.groupName ?? raw.name),
       sequence: typeof raw.sequence === 'number' ? raw.sequence : 0,
-      minSelect: typeof raw.minSelect === 'number' ? raw.minSelect : undefined,
-      maxSelect: typeof raw.maxSelect === 'number' ? raw.maxSelect : undefined,
+      minSelect: typeof min === 'number' ? min : undefined,
+      maxSelect: typeof max === 'number' ? max : undefined,
+      preselectedItems: defaults.map((item: any) => normalizeId(item?.id ?? item?.$id ?? item)).filter(Boolean),
       required: typeof raw.required === 'boolean' ? raw.required : undefined,
       addOnItems: nestedItems,
     };
@@ -1248,18 +1237,18 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
               assignment?.id
           );
           if (!groupId) return null;
-          const groupFromAssignment = normalizeAddOnGroup(assignment?.addOnGroup ?? assignment);
-          const resolvedGroup =
-            (groupFromAssignment
-              ? {
-                  ...groupFromAssignment,
-                  id: groupId,
-                  addOnItems:
-                    (groupFromAssignment.addOnItems ?? []).length > 0
-                      ? groupFromAssignment.addOnItems
-                      : groupsById.get(groupId)?.addOnItems ?? [],
-                }
-              : groupsById.get(groupId)) ?? null;
+          const catalog = groupsById.get(groupId);
+          const nested = assignment?.addOnGroup ?? assignment;
+          const resolvedGroup = normalizeAddOnGroup({
+            ...catalog,
+            ...nested,
+            id: groupId,
+            groupName: nested?.groupName ?? nested?.name ?? catalog?.groupName,
+            minSelect: nested?.minSelect ?? nested?.minOptions ?? catalog?.minSelect,
+            maxSelect: nested?.maxSelect ?? nested?.maxOptions ?? catalog?.maxSelect,
+            addOnItems: nested?.addOnItems ?? nested?.add_on_items ?? nested?.items ??
+              catalog?.addOnItems ?? itemsByGroup.get(groupId),
+          });
 
           return {
             id: normalizeId(assignment?.id) || undefined,
@@ -1296,166 +1285,6 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
       });
   };
 
-  const sortNumericKeys = (obj?: Record<string, unknown>) =>
-    Object.keys(obj ?? {}).sort((a, b) => Number(a) - Number(b));
-
-  const getPreferences = (data: any): MenuPreferences | null => {
-    return data?.prefrerences ?? data?.preferences ?? null;
-  };
-
-  const buildMenuMeta = (items: MenuItem[], preferences?: MenuPreferences | null) => {
-    const categoryMap = new Map<string, string>();
-    const groupMap = new Map<string, Set<string>>();
-    const itemCategories = new Set<string>();
-
-    items.forEach((item) => {
-      const categoryKey = normalizeValue(item.category, 'uncategorized');
-      const groupKey = normalizeValue(item.menuType, 'menu');
-      itemCategories.add(categoryKey);
-      if (!categoryMap.has(categoryKey)) {
-        categoryMap.set(categoryKey, formatLabel(categoryKey));
-      }
-      if (!groupMap.has(groupKey)) groupMap.set(groupKey, new Set());
-      groupMap.get(groupKey)?.add(categoryKey);
-    });
-
-    const prefCategories = preferences?.categories ?? {};
-    const prefMenuTypes = preferences?.menuTypes ?? {};
-    const hasPrefOrder = Object.keys(prefMenuTypes).length > 0 && Object.keys(prefCategories).length > 0;
-
-    if (hasPrefOrder) {
-      const categoryIdToLabel = new Map<string, string>();
-      Object.values(prefCategories).forEach((cat) => {
-        const id = normalizeValue(cat?.id, '');
-        const label = normalizeValue(cat?.label, id || 'uncategorized');
-        if (id) categoryIdToLabel.set(id, label);
-      });
-
-      const orderedCategoryLabels: string[] = [];
-      const orderedGroups: CategoryGroup[] = [];
-
-      sortNumericKeys(prefMenuTypes).forEach((menuTypeKey) => {
-        const menuType = prefMenuTypes[menuTypeKey];
-        const groupName = formatLabel(normalizeValue(menuType?.name, 'menu'));
-
-        if (menuType?.type === 'gallery' && Array.isArray(menuType?.images)) {
-          orderedGroups.push({
-            id: menuTypeKey,
-            name: groupName,
-            categories: [],
-            type: 'gallery',
-            images: menuType.images,
-          });
-          return;
-        }
-
-        const arrangement = menuType?.categorieArrangment ?? {};
-        const groupCategories: string[] = [];
-        sortNumericKeys(arrangement).forEach((arrKey) => {
-          const categoryId = normalizeValue(arrangement[arrKey], '');
-          const label = categoryIdToLabel.get(categoryId);
-          if (label && itemCategories.has(label)) {
-            groupCategories.push(label);
-            if (!orderedCategoryLabels.includes(label)) orderedCategoryLabels.push(label);
-          }
-        });
-
-        if (groupCategories.length > 0) {
-          orderedGroups.push({
-            id: menuTypeKey,
-            name: groupName,
-            categories: groupCategories,
-          });
-        }
-      });
-
-      const remainingCategories = Array.from(categoryMap.keys()).filter(
-        (categoryId) => !orderedCategoryLabels.includes(categoryId)
-      );
-      remainingCategories.forEach((categoryId) => orderedCategoryLabels.push(categoryId));
-
-      const categories = orderedCategoryLabels.map((id) => ({
-        id,
-        name: categoryMap.get(id) ?? formatLabel(id),
-      }));
-
-      return { categories, groups: orderedGroups };
-    }
-
-    const categories = Array.from(categoryMap, ([id, name]) => ({ id, name }));
-    const groups = Array.from(groupMap, ([id, categorySet]) => ({
-      id,
-      name: formatLabel(id),
-      categories: Array.from(categorySet),
-    }));
-
-    return { categories, groups };
-  };
-
-  const isMenuPreferences = (value: any): value is MenuPreferences => {
-    if (!value || typeof value !== 'object') return false;
-    return (
-      'menuTypes' in value ||
-      'categories' in value ||
-      'themeColor' in value ||
-      'coverPhotoUrl' in value ||
-      'logoUrl' in value ||
-      'footerText' in value ||
-      'darkMode' in value ||
-      'showPriceRange' in value ||
-      'expandOptions' in value ||
-      'paperView' in value ||
-      'dispatchTyeps' in value ||
-      'dispatchTypes' in value ||
-      'resturantAddress' in value ||
-      'resturantPhone' in value
-    );
-  };
-
-  const applyPreferences = React.useCallback(
-    (preferences: MenuPreferences | null, items?: MenuItem[], options?: { merge?: boolean }) => {
-      const mergedPreferences = options?.merge
-        ? { ...(menuPreferencesRef.current ?? {}), ...(preferences ?? {}) }
-        : preferences;
-
-      setMenuPreferences(mergedPreferences);
-
-      const sourceItems = items ?? productsRef.current;
-      if (sourceItems.length > 0) {
-        const { categories, groups } = buildMenuMeta(sourceItems, mergedPreferences);
-        setMenuCategories(categories);
-        setCategoryGroups(groups);
-      }
-
-      if (!mergedPreferences) return;
-      if (mergedPreferences.themeColor !== undefined) {
-        setThemeColor(normalizeValue(mergedPreferences.themeColor, 'amber'));
-      }
-      if (mergedPreferences.coverPhotoUrl !== undefined) {
-        setCoverPhotoUrl(mergedPreferences.coverPhotoUrl ?? null);
-      }
-      if (mergedPreferences.logoUrl !== undefined) {
-        setLogoUrl(mergedPreferences.logoUrl ?? null);
-      }
-      if (mergedPreferences.footerText !== undefined) {
-        setFooterText(mergedPreferences.footerText ?? null);
-      }
-      if (mergedPreferences.darkMode !== undefined) {
-        setDarkMode(mergedPreferences.darkMode);
-      }
-      if (mergedPreferences.showPriceRange !== undefined) {
-        setShowPriceRange(mergedPreferences.showPriceRange);
-      }
-      if (mergedPreferences.expandOptions !== undefined) {
-        setExpandOptions(mergedPreferences.expandOptions);
-      }
-      if (mergedPreferences.paperView !== undefined) {
-        setPaperView(mergedPreferences.paperView);
-      }
-    },
-    []
-  );
-
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       let data = event.data;
@@ -1480,33 +1309,21 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
       }
 
       if (isMenuPreferences(preferences)) {
-        console.log('[menu] received menuPreferences message', preferences);
-        applyPreferences(preferences, undefined, { merge: true });
+        setPreviewPreferences(previous => mergeMenuPreferences(previous, preferences));
       }
     };
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [applyPreferences]);
+  }, []);
 
   useEffect(() => {
     document.title = companyName ? `${companyName} Menu` : 'Menu';
   }, [companyName]);
 
-  useEffect(() => {
-    if (darkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  }, [darkMode]);
-
   useLayoutEffect(() => {
     if (typeof window === 'undefined') return;
-    const requestCompanyId =
-      (getCompanyIdFromPath() ?? import.meta.env.VITE_COMPANY_ID) || null;
-    requestCompanyIdRef.current = requestCompanyId;
-    const cacheKey = getMenuCacheKey(requestCompanyId);
+    const cacheKey = getMenuCacheKey(requestCompanyId, customerOrdersMode);
     if (hydratedCacheKeyRef.current === cacheKey) return;
     const cached = readMenuCache(cacheKey);
     if (!cached) return;
@@ -1525,17 +1342,18 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     );
     companyDetailsRef.current = cached.company ?? null;
     setProducts(cached.items);
-    applyPreferences(cached.preferences, cached.items);
+    setApiPreferences(cached.preferences);
 
     const cachedImageUrls = collectImageUrls(
       cached.items,
-      cached.preferences,
-      logoImgSrc
+      cached.preferences
     );
     void hydrateCachedImages(cachedImageUrls);
-  }, [applyPreferences, hydrateCachedImages]);
+  }, [requestCompanyId, customerOrdersMode, hydrateCachedImages]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     const fetchProducts = async () => {
       // Set once the server answered: a failure after that is a menu problem, not the network
       // (5xx and network failures are reported by apiFetch).
@@ -1546,16 +1364,11 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
           setIsLoading(true);
         }
         setMenuError(false);
-        const requestCompanyId =
-          (requestCompanyIdRef.current ??
-            getCompanyIdFromPath() ??
-            import.meta.env.VITE_COMPANY_ID) ||
-          null;
-        requestCompanyIdRef.current = requestCompanyId;
-        const companyIdOrSlug = requestCompanyId ?? import.meta.env.VITE_COMPANY_ID ?? '';
+        const companyIdOrSlug = encodeURIComponent(requestCompanyId ?? '');
         const path = `${baseUrl}/public/customer-menu/${companyIdOrSlug}`;
-        const res = await apiFetch(path, { headers: { Accept: 'application/json' } });
+        const res = await apiFetch(path, { headers: { Accept: 'application/json' }, signal });
         answered = true;
+        if (signal.aborted) return;
         if (!res.ok) {
           if (res.status === 404) {
             reported = true;
@@ -1572,97 +1385,79 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         }
         const data = await res.json();
         const resolvedCompanyId = data?.company?.id ?? null;
-        setCompanyId(resolvedCompanyId);
-        setCompanyName(data?.company?.name ?? data?.companyName ?? data?.company_name ?? null);
-        companyDetailsRef.current = data?.company ?? null;
-        const preferences = getPreferences(data);
+        const name = cleanText(data?.company?.name ?? data?.companyName ?? data?.company_name) || null;
+        const preferences: MenuPreferences | null = data?.prefrerences ?? data?.preferences ?? null;
         let orderPreferences: MenuPreferences | null = null;
+        let orderPreferencesUnavailable = false;
 
         if (customerOrdersMode && companyIdOrSlug) {
+          orderPreferencesUnavailable = true;
           const orderPrefsPath = `${baseUrl}/public/customer-orders/preferences/${companyIdOrSlug}`;
           try {
             const orderPrefsRes = await apiFetch(orderPrefsPath, {
-              headers: { Accept: 'application/json' },
+              headers: { Accept: 'application/json' }, signal,
             });
             if (orderPrefsRes.ok) {
               const orderPrefsData = await orderPrefsRes.json();
               orderPreferences =
                 orderPrefsData?.preferences ??
                 orderPrefsData?.customerOrdersPreferences ??
+                orderPrefsData?.prefrerences ??
                 null;
+              orderPreferencesUnavailable = false;
             } else {
               console.warn('Failed to fetch order preferences:', orderPrefsRes.status);
             }
           } catch (prefsError) {
-            console.warn('Failed to fetch order preferences:', prefsError);
+            if (!signal.aborted) console.warn('Failed to fetch order preferences:', prefsError);
           }
         }
 
-        const mergedPreferences: MenuPreferences | null =
-          preferences || orderPreferences
-            ? {
-                ...(preferences ?? {}),
-                ...(orderPreferences ?? {}),
-              }
-            : null;
+        if (signal.aborted) return;
+        const cacheKey = getMenuCacheKey(requestCompanyId, customerOrdersMode);
+        const cached = orderPreferencesUnavailable ? readMenuCache(cacheKey) : null;
+        const mergedPreferences = cached?.preferences ?? mergeMenuPreferences(preferences, orderPreferences);
         const rawItems = Array.isArray(data)
           ? data
           : data?.items ?? data?.documents ?? data?.data ?? [];
         const items = normalizeItemsWithAddOns(data, rawItems);
+        const resolvedId = resolvedCompanyId ?? requestCompanyId;
+        setCompanyName(name);
+        companyDetailsRef.current = data?.company ?? null;
+        setCompanyId(resolvedId);
         setProducts(items);
-        applyPreferences(mergedPreferences, items);
-        const cacheKey = getMenuCacheKey(requestCompanyId);
+        setApiPreferences(mergedPreferences);
         writeMenuCache(cacheKey, {
           version: MENU_CACHE_VERSION,
           cachedAt: new Date().toISOString(),
-          companyId: resolvedCompanyId,
-          companyName: data?.company?.name ?? data?.companyName ?? data?.company_name ?? null,
+          companyId: resolvedId,
+          companyName: name,
           company: data?.company ?? null,
           preferences: mergedPreferences,
           items,
         });
-        const imageUrls = collectImageUrls(items, mergedPreferences, logoImgSrc);
-        void warmImageCache(imageUrls);
+        void warmImageCache(collectImageUrls(items, mergedPreferences));
         trackMenuViewed(resolvedCompanyId);
       } catch (error) {
+        if (signal.aborted) return;
         console.error('Failed to fetch products:', error);
         if (answered && !reported && !(error instanceof Error && error.message.startsWith('Failed to fetch products'))) {
           logger.captureException(error, { module: 'menu', operation: 'menu.load', errorCode: 'MENU_LOAD_FAILED' });
         }
+        if (hasHydratedFromCacheRef.current) return;
         setMenuError(true);
         setProducts([]);
-        setMenuCategories([]);
-        setCategoryGroups([]);
         setCompanyId(null);
       } finally {
-        setIsLoading(false);
+        if (!signal.aborted) setIsLoading(false);
       }
     };
-    fetchProducts();
-  }, [baseUrl, trackMenuViewed, warmImageCache, applyPreferences, customerOrdersMode]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (products.length === 0) return;
-    const requestCompanyId =
-      (requestCompanyIdRef.current ??
-        getCompanyIdFromPath() ??
-        import.meta.env.VITE_COMPANY_ID) ||
-      null;
-    const cacheKey = getMenuCacheKey(requestCompanyId);
-    writeMenuCache(cacheKey, {
-      version: MENU_CACHE_VERSION,
-      cachedAt: new Date().toISOString(),
-      companyId,
-      companyName,
-      company: companyDetailsRef.current,
-      preferences: menuPreferences,
-      items: products,
-    });
-  }, [products, menuPreferences, companyId, companyName]);
+    void fetchProducts();
+    return () => controller.abort();
+  }, [baseUrl, trackMenuViewed, warmImageCache, requestCompanyId, customerOrdersMode]);
 
   const imageUrls = useMemo(
-    () => collectImageUrls(products, menuPreferences, logoImgSrc),
+    () => collectImageUrls(products, menuPreferences),
     [products, menuPreferences]
   );
 
@@ -1694,13 +1489,18 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
   }, [imageUrls, warmImageCache, hydrateCachedImages]);
 
   useEffect(() => {
-    if (!customerOrdersMode || orderStage !== 'status' || !orderId) return;
+    if (!customerOrdersMode || !orderId) return;
+    if (orderStage === 'menu' && hasOngoingOrder) {
+      const timer = window.setInterval(() => void fetchOrderStatus(orderId), 15000);
+      return () => window.clearInterval(timer);
+    }
+    if (orderStage !== 'status' && orderStage !== 'success') return;
     void fetchOrderStatus(orderId);
     const interval = window.setInterval(() => {
       void fetchOrderStatus(orderId);
     }, 5000);
     return () => window.clearInterval(interval);
-  }, [customerOrdersMode, orderStage, orderId, fetchOrderStatus]);
+  }, [customerOrdersMode, orderStage, orderId, fetchOrderStatus, hasOngoingOrder]);
 
   useEffect(() => {
     if (!customerOrdersMode || orderStage !== 'status' || !orderId) return;
@@ -1709,6 +1509,8 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
 
   const closeDetailOverlay = () => {
     setDetailVisible(false);
+    setImageViewerVisible(false);
+    setEditingItem(null);
     setSelectedProduct(null);
     setSelectedVariant(null);
   };
@@ -1724,141 +1526,17 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
 
   const handleAddToOrder = (draft: OrderItemDraft) => {
     orderActions.addItem(draft);
-  };
-
-  const getGroupFromCategory = (categoryId: string) => {
-    const group = categoryGroups.find((group) => group.categories.includes(categoryId));
-    return group ? group.name : '';
-  };
-
-  const isHexColor = (color: string): boolean => /^#[0-9A-F]{6}$/i.test(color);
-
-  const generateThemeFromHex = (hexColor: string) => {
-    const hexToRgb = (hex: string): { r: number; g: number; b: number } => {
-      const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-      return result
-        ? {
-            r: parseInt(result[1], 16),
-            g: parseInt(result[2], 16),
-            b: parseInt(result[3], 16),
-          }
-        : { r: 139, g: 69, b: 19 };
-    };
-
-    const rgbToHex = (r: number, g: number, b: number): string => {
-      return (
-        '#' +
-        [r, g, b]
-          .map((x) => {
-            const hex = x.toString(16);
-            return hex.length === 1 ? '0' + hex : hex;
-          })
-          .join('')
-      );
-    };
-
-    const darken = (hex: string, percent: number): string => {
-      const rgb = hexToRgb(hex);
-      const factor = 1 - percent / 100;
-      return rgbToHex(
-        Math.max(0, Math.round(rgb.r * factor)),
-        Math.max(0, Math.round(rgb.g * factor)),
-        Math.max(0, Math.round(rgb.b * factor))
-      );
-    };
-
-    const baseColor = hexColor.toUpperCase();
-    const darkerColor = darken(baseColor, 20);
-
-    return {
-      header: baseColor,
-      headerDarker: darkerColor,
-      accentBg: baseColor,
-      accentText: baseColor,
-      border: baseColor,
-      chipActive: baseColor,
-      groupActive: baseColor,
-      isCustom: true,
-    };
-  };
-
-  const isCustomColor = isHexColor(themeColor);
-  const activeTheme: any = isCustomColor
-    ? generateThemeFromHex(themeColor)
-    : themeClasses[themeColor as keyof typeof themeClasses] ?? themeClasses.amber;
-  const tabTextClass = 'text-gray-700 dark:text-gray-200';
-  const tabHoverClass = 'hover:bg-gray-200 dark:hover:bg-gray-700';
-
-  const getGroupTabClasses = (isActive: boolean) => {
-    const classes = [
-      'flex-shrink-0',
-      'whitespace-nowrap',
-      'cursor-pointer',
-      'px-2',
-      'py-1',
-      'rounded-md',
-      'transition-colors',
-    ];
-
-    if (paperView) {
-      if (isActive) {
-        if (!isCustomColor) classes.push(activeTheme.groupActive);
-        classes.push('text-white');
-      } else {
-        classes.push(tabTextClass, tabHoverClass);
-      }
-    } else {
-      if (isActive) {
-        if (!isCustomColor) classes.push(activeTheme.groupActive);
-        classes.push('text-white');
-      } else {
-        classes.push(tabTextClass, tabHoverClass, 'bg-transparent');
-      }
-    }
-
-    return classes.join(' ');
-  };
-
-  const getGroupTabStyle = (isActive: boolean) => {
-    if (isActive && isCustomColor) {
-      return { backgroundColor: activeTheme.groupActive };
-    }
-    return undefined;
+    if (!draft.id) setJustAdded({ name: draft.name });
   };
 
   const getCategoryTabClasses = (isActive: boolean) => {
-    const classes = ['flex', 'items-center', 'space-x-2', 'whitespace-nowrap', 'transition-all'];
-
-    if (paperView) {
-      classes.push('px-2', 'py-1', 'rounded-none', 'border-b-2', tabTextClass);
-      if (!isActive) {
-        classes.push('border-transparent');
-      } else if (!isCustomColor) {
-        classes.push(activeTheme.border);
-      }
-    } else {
-      classes.push('px-4', 'py-2', 'rounded-full', 'shadow-md');
-      if (isActive) {
-        if (!isCustomColor) classes.push(activeTheme.chipActive);
-        classes.push(tabTextClass);
-      } else {
-        classes.push('bg-gray-100', 'dark:bg-gray-700', tabHoverClass, 'shadow-none', tabTextClass);
-      }
-    }
-
-    return classes.join(' ');
-  };
-
-  const getCategoryTabStyle = (isActive: boolean) => {
-    if (!isActive || !isCustomColor) return undefined;
-    if (paperView) {
-      return { borderColor: activeTheme.chipActive };
-    }
-    return { backgroundColor: activeTheme.chipActive };
+    const base = 'shrink-0 whitespace-nowrap transition-colors';
+    if (paperView) return `${base} px-2 py-1 border-b-2 text-gray-700 dark:text-gray-200 ${isActive ? 'menu-accent-border font-bold' : 'border-transparent'}`;
+    return `${base} px-4 py-2 rounded-full ${isActive ? 'menu-selected' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200'}`;
   };
 
   useEffect(() => {
-    if (!detailVisible) return;
+    if (!detailVisible || customerOrdersMode) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDetailVisible(false);
@@ -1867,62 +1545,45 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [detailVisible]);
+  }, [detailVisible, customerOrdersMode]);
 
-  useEffect(() => {
-    return () => {
-      if (menuScrollHintTimeoutRef.current) {
-        window.clearTimeout(menuScrollHintTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const resolvedLogoUrl = getImageSrc(logoUrl ?? logoImgSrc) ?? logoImgSrc;
+  const resolvedLogoUrl = getImageSrc(logoUrl);
   const resolvedCoverPhotoUrl = getImageSrc(coverPhotoUrl);
   const resolvedSelectedProductImage = getImageSrc(selectedProduct?.image ?? null);
+  const galleryGroup = categoryGroups.find(group => group.id === selectedGalleryId);
+  const selectedGallery = galleryGroup?.images?.length
+    ? { name: galleryGroup.name, images: galleryGroup.images } : null;
+  const activeGalleryIndex = Math.min(galleryImageIndex, (selectedGallery?.images.length ?? 1) - 1);
   const resolvedGalleryImage = selectedGallery
-    ? getImageSrc(selectedGallery.images[galleryImageIndex])
+    ? getImageSrc(selectedGallery.images[activeGalleryIndex])
     : null;
+  const openGallery = (group: CategoryGroup) => {
+    if (!group.images?.length) return;
+    setGalleryImageViewerVisible(false);
+    setSelectedGalleryId(group.id);
+    setGalleryImageIndex(0);
+  };
 
   return (
     <div
-      className={`min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col ${
-        paperView ? 'font-caudex' : ''
-      }`}
+      className={`min-h-screen flex flex-col ${darkMode ? 'dark' : ''} ${customerOrdersMode
+        ? 'order-flow'
+        : (darkMode ? 'bg-gray-900 ' : 'bg-gray-50 ') + (paperView ? 'font-caudex' : '')}`}
+      data-paper={paperView ? '' : undefined}
+      style={{ '--brand-color': color, '--brand-foreground': foreground } as React.CSSProperties}
     >
       {isLoading && (
         <div className="fixed inset-0 bg-white dark:bg-gray-800 z-50 flex items-center justify-center">
           <div className="text-center">
             <div
               className="w-16 h-16 border-4 border-t-transparent rounded-full animate-spin mb-4"
-              style={
-                isCustomColor
-                  ? { borderColor: activeTheme.border, borderTopColor: 'transparent' }
-                  : { borderColor: activeTheme.border }
-              }
+              style={{ borderColor: color, borderTopColor: 'transparent' }}
             ></div>
           </div>
         </div>
       )}
 
-      <AnimatePresence>
-        {customerOrdersMode && orderStage === 'menu' && showMenuScrollHint && (
-          <motion.div
-            className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center"
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.25 }}
-          >
-            <div className="flex flex-col items-center gap-3 text-sm font-semibold text-white py-4 px-6 bg-gray-800/70 rounded-2xl shadow-lg pointer-events-auto">
-              <Pointer className="h-7 w-7 menu-pointer-float" />
-              <div className='text-xl'>Select an option</div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {resolvedSelectedProductImage && (
+      {!customerOrdersMode && resolvedSelectedProductImage && imageViewerVisible && (
         <ImageViewer
           src={resolvedSelectedProductImage}
           visible={imageViewerVisible}
@@ -1930,52 +1591,53 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         />
       )}
 
-      <div
-        className={`flex justify-center items-center relative text-white p-6 min-h-[10rem] shadow-lg bg-img ${
-          coverPhotoUrl ? '' : isCustomColor ? '' : `bg-gradient-to-r ${activeTheme.header}`
-        }`}
-        style={
-          isCustomColor && !coverPhotoUrl
-            ? { background: `linear-gradient(to right, ${activeTheme.header}, ${activeTheme.headerDarker})` }
-            : coverPhotoUrl
-              ? { backgroundImage: `url(${resolvedCoverPhotoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-              : undefined
-        }
-      >
-        {coverPhotoUrl && (
-          <div
-            className="absolute inset-0 opacity-30"
-            style={
-              isCustomColor
-                ? { background: `linear-gradient(to right, ${activeTheme.header}, ${activeTheme.headerDarker})` }
-                : {}
-            }
-          />
-        )}
-        <div className="relative z-10 text-center">
-          <img src={resolvedLogoUrl} alt="Brand logo" className="max-w-32 mx-auto" />
-        </div>
-      </div>
+      {customerOrdersMode ? !isLoading && (
+        <OrderMenu
+          companyName={companyName}
+          logo={resolvedLogoUrl}
+          cover={resolvedCoverPhotoUrl}
+          products={products}
+          categories={menuCategories}
+          groups={categoryGroups}
+          selected={selectedCategory}
+          dispatchOptions={dispatchOptions}
+          paperView={paperView}
+          expandOptions={expandOptions}
+          showPriceRange={showPriceRange}
+          menuError={menuError}
+          items={orderState.items}
+          onAdd={canOrder && !hasOngoingOrder ? handleAddToOrder : undefined}
+          onSelect={openProductDetail}
+          onGallery={openGallery}
+          onCategory={id => { setSelectedCategory(id); scrollToCategoryHeader(id); }}
+          categoryButtons={categoryButtonRefs}
+          categoryHeaders={categoryHeaderRefs}
+          resolveImage={getImageSrc}
+        />
+      ) : (
+      <>
+      <MenuBrand name={companyName} logo={resolvedLogoUrl} cover={resolvedCoverPhotoUrl} />
 
       <div
         className={`${paperView ? 'bg-orange-50' : 'bg-gray-50'} dark:bg-gray-800 sticky top-0 z-10 shadow-sm `}
       >
-        {categoryGroups.length > 1 && (
+        {(categoryGroups.length > 1 || categoryGroups.some(group => group.type === 'gallery')) && (
           <div className="flex flex-nowrap max-w-4xl mx-auto overflow-x-auto text-gray-600 dark:text-gray-300 space-x-3 text-xs uppercase px-4 pt-3 pb-1 font-semibold tracking-wide scrollbar-hide">
             {categoryGroups.map((group) => {
               const isGroupActive =
-                getGroupFromCategory(selectedCategory) === group.name || selectedGallery?.name === group.name;
+                group.categories.includes(selectedCategory) || selectedGalleryId === group.id;
               return (
-                <div
+                <button
+                  type="button"
                   key={group.id}
+                  aria-current={isGroupActive || undefined}
                   onClick={() => {
                     if (group.type === 'gallery' && group.images) {
-                      setSelectedGallery({ name: group.name, images: group.images });
-                      setGalleryImageIndex(0);
+                      openGallery(group);
                     } else {
                       const firstCategory = group.categories[0];
                       setSelectedCategory(firstCategory);
-                      setSelectedGallery(null);
+                      setSelectedGalleryId(null);
                       categoryButtonRefs.current[firstCategory]?.scrollIntoView({
                         behavior: 'smooth',
                         inline: 'center',
@@ -1984,11 +1646,10 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
                       scrollToCategoryHeader(firstCategory);
                     }
                   }}
-                  className={getGroupTabClasses(isGroupActive)}
-                  style={getGroupTabStyle(isGroupActive)}
+                  className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1 ${isGroupActive ? 'menu-selected' : 'hover:bg-gray-200 dark:hover:bg-gray-700'}`}
                 >
                   {group.name}
-                </div>
+                </button>
               );
             })}
           </div>
@@ -2014,7 +1675,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
                   scrollToCategoryHeader(category.id);
                 }}
                 className={getCategoryTabClasses(isActive)}
-                style={getCategoryTabStyle(isActive)}
+                aria-current={isActive || undefined}
               >
                 <span className="font-medium">{category.name}</span>
               </button>
@@ -2082,8 +1743,11 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         </div>
       </div>
 
+      </>
+      )}
+
       {isDev && (
-        <div className="justify-items-end fixed bottom-5 right-5 z-40">
+        <div className={customerOrdersMode ? 'self-center justify-items-center' : 'justify-items-end fixed bottom-5 right-5 z-40'}>
           {settingsOpen && (
             <div className="mb-3 w-64 rounded-xl shadow-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm text-gray-700 dark:text-gray-200">
               <div className="space-y-3">
@@ -2092,7 +1756,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
                   <input
                     type="checkbox"
                     checked={paperView}
-                    onChange={(e) => setPaperView(e.target.checked)}
+                    onChange={(e) => setPreviewPreferences(prev => ({ ...prev, paperView: e.target.checked }))}
                     className="h-4 w-4 accent-amber-600"
                   />
                 </label>
@@ -2101,7 +1765,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
                   <input
                     type="checkbox"
                     checked={expandOptions}
-                    onChange={(e) => setExpandOptions(e.target.checked)}
+                    onChange={(e) => setPreviewPreferences(prev => ({ ...prev, expandOptions: e.target.checked }))}
                     className="h-4 w-4 accent-amber-600"
                   />
                 </label>
@@ -2110,7 +1774,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
                   <input
                     type="checkbox"
                     checked={showPriceRange}
-                    onChange={(e) => setShowPriceRange(e.target.checked)}
+                    onChange={(e) => setPreviewPreferences(prev => ({ ...prev, showPriceRange: e.target.checked }))}
                     className="h-4 w-4 accent-amber-600"
                   />
                 </label>
@@ -2119,7 +1783,7 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
                   <input
                     type="checkbox"
                     checked={darkMode}
-                    onChange={(e) => setDarkMode(e.target.checked)}
+                    onChange={(e) => setPreviewPreferences(prev => ({ ...prev, darkMode: e.target.checked }))}
                     className="h-4 w-4 accent-amber-600"
                   />
                 </label>
@@ -2140,19 +1804,19 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
       <ProductDetailOverlay
         isOpen={detailVisible}
         product={selectedProduct}
+        editingItem={editingItem}
         imageSrc={resolvedSelectedProductImage}
         selectedVariant={selectedVariant}
         onVariantChange={setSelectedVariant}
         onClose={closeDetailOverlay}
         onOpenImageViewer={() => setImageViewerVisible(true)}
-        activeTheme={activeTheme}
-        isCustomColor={isCustomColor}
         customerOrdersMode={customerOrdersMode}
-        onAddToOrder={hasOngoingOrder ? undefined : handleAddToOrder}
+        onAddToOrder={canOrder && !hasOngoingOrder ? handleAddToOrder : undefined}
+        orderingUnavailable={!canOrder}
         paperView={paperView}
       />
 
-      {selectedGallery && resolvedGalleryImage && (
+      {selectedGallery && resolvedGalleryImage && galleryImageViewerVisible && (
         <ImageViewer
           src={resolvedGalleryImage}
           visible={galleryImageViewerVisible}
@@ -2162,12 +1826,10 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
 
       <GalleryModal
         gallery={selectedGallery}
-        imageIndex={galleryImageIndex}
+        imageIndex={activeGalleryIndex}
         onIndexChange={setGalleryImageIndex}
-        onClose={() => setSelectedGallery(null)}
+        onClose={() => { setGalleryImageViewerVisible(false); setSelectedGalleryId(null); }}
         onOpenViewer={() => setGalleryImageViewerVisible(true)}
-        activeTheme={activeTheme}
-        isCustomColor={isCustomColor}
         resolveImage={getImageSrc}
       />
 
@@ -2175,49 +1837,63 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
         <OrderFloatingButton
           totalItems={orderItemsCount}
           totalPrice={orderTotal}
-          onClick={() => setOrderStage(hasOngoingOrder ? 'status' : 'summary')}
-          paperView={paperView}
-          mode={hasOngoingOrder ? 'ongoing' : 'cart'}
+          onClick={() => {
+            setJustAdded(null);
+            setOrderStage(hasOngoingOrder ? 'status' : 'summary');
+          }}
+          added={justAdded}
           statusLabel={hasOngoingOrder ? ongoingStatus : null}
-          isHidden={!hasOngoingOrder && orderItemsCount <= 0}
         />
       )}
 
       {customerOrdersMode && (
         <>
-          <OrderSummaryPanel
-            isOpen={orderStage === 'summary'}
-            items={orderState.items}
-            totalPrice={orderTotal}
-            onClose={() => setOrderStage('menu')}
-            onPlaceOrder={() => setOrderStage('details')}
-            onClear={orderActions.clearItems}
-            onUpdateQuantity={orderActions.updateItemQuantity}
-            onRemove={orderActions.removeItem}
-            paperView={paperView}
-          />
-          <OrderDetailsPanel
-            isOpen={orderStage === 'details'}
-            customer={orderState.customer}
-            dispatchOptions={dispatchOptions}
-            onUpdateCustomer={orderActions.updateCustomer}
-            onBack={() => setOrderStage('summary')}
-            onSendOrder={handleSubmitOrder}
-            isSubmitting={isSubmittingOrder}
-            submitError={submitError}
-          />
+          {orderStage === 'summary' && (
+            <OrderSummaryPanel
+              items={orderState.items}
+              totalPrice={orderTotal}
+              issues={bagIssues}
+              canCheckout={canOrder}
+              onClose={() => setOrderStage('menu')}
+              onCheckout={() => setOrderStage('details')}
+              onEdit={item => {
+                const product = products.find(p => productKey(p) === item.productId);
+                if (!product) return;
+                setEditingItem(item);
+                openProductDetail(product);
+              }}
+              onUpdateQuantity={orderActions.updateItemQuantity}
+              onRemove={orderActions.removeItem}
+              onRestore={orderActions.restoreItem}
+            />
+          )}
+          {orderStage === 'details' && (
+            <OrderDetailsPanel
+              customer={orderState.customer}
+              items={orderState.items}
+              totalPrice={orderTotal}
+              dispatchOptions={dispatchOptions}
+              pickupAddress={cleanText(menuPreferences.resturantAddress) || cleanText(companyDetailsRef.current?.address)}
+              onUpdateCustomer={orderActions.updateCustomer}
+              onBack={() => setOrderStage('summary')}
+              onClose={() => setOrderStage('menu')}
+              onSendOrder={handleSubmitOrder}
+              isSubmitting={isSubmittingOrder}
+              submitError={submitError}
+            />
+          )}
           <OrderSuccessPanel
             isOpen={orderStage === 'success'}
             orderId={orderId}
+            totalPrice={statusData?.paymentAmount ?? submittedTotal}
+            customerName={orderState.customer.name}
+            status={ongoingStatus}
+            paymentStatus={statusData?.paymentStatus ?? null}
             paymentLink={paymentLink}
             statusLink={statusLink}
             onPay={handleOpenPayment}
             onViewStatus={() => setOrderStage('status')}
             onBackToMenu={() => setOrderStage('menu')}
-            onClear={() => {
-              orderActions.clearItems();
-              setOrderStage('menu');
-            }}
           />
           <OrderStatusPanel
             isOpen={orderStage === 'status'}
@@ -2234,23 +1910,16 @@ const MenuApp = ({ customerOrdersMode = false }: MenuAppProps) => {
             onRefresh={() => {
               if (orderId) void fetchOrderStatus(orderId);
             }}
-            onBackToMenu={() => setOrderStage('menu')}
           />
         </>
       )}
 
-      <div className="bg-white dark:bg-gray-800 border-t dark:border-gray-700 p-6 mt-8">
-        <div className="text-center text-gray-600 dark:text-gray-400">
-          <p className="text-sm">{footerText || 'Thank you for choosing Oltre ☺️'}</p>
-          {!footerText && (
-            <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
-              Beyond coffee, made with passion
-            </p>
-          )}
-        </div>
-      </div>
+      {(footerText || dialNumber) && (
+        <footer className={`text-center text-sm whitespace-pre-line break-words p-6 ${customerOrdersMode ? 'order-muted' : 'text-gray-600 dark:text-gray-300'}`}>
+          {footerText && <p>{footerText}</p>}
+          {dialNumber && <a className="inline-block py-2 underline underline-offset-4" href={`tel:${dialNumber}`}>{contactPhone}</a>}
+        </footer>
+      )}
     </div>
   );
-};
-
-export default MenuApp;
+}

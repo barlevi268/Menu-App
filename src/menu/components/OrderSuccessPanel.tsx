@@ -1,138 +1,153 @@
-import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { CheckCircle2 } from 'lucide-react';
+import { useState } from 'react';
+import { AlertCircle, Check, Copy, ExternalLink, X } from 'lucide-react';
+import { formatStatus, getPaymentState, isStoppedOrder, normalizeStatus } from '../utils/orderStatus';
+import { formatPrice } from '../utils/pricing';
+import OrderSheet from './OrderSheet';
 
 type OrderSuccessPanelProps = {
   isOpen: boolean;
   orderId?: string | null;
+  customerName: string;
+  totalPrice: number;
+  status: string | null;
+  paymentStatus: string | null;
   paymentLink?: string | null;
   statusLink?: string | null;
-  onPay?: () => void;
-  onViewStatus?: () => void;
+  onPay: () => void;
+  onViewStatus: () => void;
   onBackToMenu: () => void;
-  onClear: () => void;
+};
+
+const CopyStatusLink = ({ link }: { link: string }) => {
+  const [result, setResult] = useState<'ready' | 'copied' | 'manual'>('ready');
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setResult('copied');
+    } catch {
+      setResult('manual');
+    }
+  };
+
+  if (result === 'manual') {
+    return (
+      <label className="block text-left text-sm">
+        Select and copy your tracking link
+        <input
+          className="order-input mt-2"
+          readOnly
+          autoFocus
+          onFocus={(event) => event.target.select()}
+          value={link}
+        />
+      </label>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="order-text-action mx-auto mt-2"
+      onClick={handleCopy}
+      aria-live="polite"
+    >
+      {result === 'copied' ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+      {result === 'copied' ? 'Link copied' : 'Copy tracking link'}
+    </button>
+  );
 };
 
 const OrderSuccessPanel = ({
   isOpen,
   orderId,
+  customerName,
+  totalPrice,
+  status,
+  paymentStatus,
   paymentLink,
   statusLink,
   onPay,
   onViewStatus,
   onBackToMenu,
-  onClear,
 }: OrderSuccessPanelProps) => {
-  const [copied, setCopied] = useState(false);
+  if (!isOpen) return null;
 
-  const handleCopy = async () => {
-    if (!statusLink || typeof navigator === 'undefined') return;
-    try {
-      await navigator.clipboard.writeText(statusLink);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // ignore
-    }
-  };
+  const currentStatus = normalizeStatus(status) || 'received';
+  const stopped = isStoppedOrder(currentStatus);
+  const payment = getPaymentState(currentStatus, paymentStatus, paymentLink);
+  const firstName = customerName.trim().split(/\s+/)[0];
+  const title = stopped ? `Order ${currentStatus}` : firstName ? `Thanks, ${firstName}!` : 'Thank you!';
+  const message =
+    currentStatus === 'received' ? 'We’ve received your order.' :
+    currentStatus === 'accepted' ? 'Your order has been accepted.' :
+    `Order status · ${formatStatus(currentStatus)}`;
 
   return (
-    <AnimatePresence mode="wait">
-      {isOpen && (
-        <div className="menu-overlay" aria-hidden={!isOpen}>
-          <motion.div
-            className="menu-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={onBackToMenu}
-          />
-
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            className="menu-sheet menu-sheet-md items-center text-center"
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', stiffness: 240, damping: 25 }}
+    <OrderSheet
+      title={title}
+      hideHeader
+      onClose={onBackToMenu}
+      footer={
+        <div className="space-y-2">
+          {payment.canPay && (
+            <button type="button" className="order-primary" onClick={onPay}>
+              Pay {formatPrice(totalPrice)} <ExternalLink size={17} aria-hidden />
+              <span className="sr-only">in a new tab</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={payment.canPay ? 'order-secondary' : 'order-primary'}
+            onClick={onViewStatus}
           >
-            <div className="flex-1 flex flex-col items-center justify-center px-6 py-8 gap-5">
-              <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div>
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">
-                  Your order has been accepted
-                </h2>
-                <p className="text-sm text-gray-500 mt-2">
-                  Complete payment and keep the status link for updates.
-                </p>
-              </div>
-              <div className="w-full space-y-3">
-                <button
-                  type="button"
-                  className="menu-primary-button"
-                  onClick={onPay}
-                  disabled={!paymentLink}
-                >
-                  Pay now
-                </button>
-                {!paymentLink && (
-                  <p className="text-xs text-red-500 text-center">
-                    Payment link is missing. Please try submitting again.
-                  </p>
-                )}
-              </div>
-              {statusLink && (
-                <div className="w-full rounded-2xl border border-gray-200 dark:border-gray-800 p-4 space-y-3">
-                  <div>
-                    <div className="text-xs uppercase tracking-wide text-gray-500">Status link</div>
-                    <div className="text-sm text-gray-700 dark:text-gray-200 break-all">
-                      {statusLink}
-                    </div>
-                    {orderId ? (
-                      <div className="text-xs text-gray-400 mt-2">Order ID: {orderId}</div>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <button type="button" onClick={handleCopy} className="menu-secondary-button-flex">
-                      {copied ? 'Copied' : 'Copy status link'}
-                    </button>
-                    {onViewStatus && (
-                      <button
-                        type="button"
-                        onClick={onViewStatus}
-                        className="menu-secondary-button-flex"
-                      >
-                        View status
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="menu-sheet-footer-stack">
-              <button
-                type="button"
-                onClick={onBackToMenu}
-                className="menu-primary-button"
-              >
-                Back to menu
-              </button>
-              <button
-                type="button"
-                onClick={onClear}
-                className="menu-secondary-button"
-              >
-                Clear order
-              </button>
-            </div>
-          </motion.div>
+            Track order
+          </button>
         </div>
-      )}
-    </AnimatePresence>
+      }
+    >
+      <div className="relative text-center">
+        <button
+          type="button"
+          aria-label="Back to menu"
+          className="order-icon absolute right-0 top-0"
+          onClick={onBackToMenu}
+        >
+          <X size={20} aria-hidden />
+        </button>
+        {stopped ? (
+          <AlertCircle className="mx-auto text-[var(--danger)]" size={48} aria-hidden />
+        ) : (
+          <div className="order-state-icon mx-auto motion-safe:animate-[order-pop_.48s_ease-out]">
+            <Check size={40} strokeWidth={2.5} aria-hidden />
+          </div>
+        )}
+        <h2 className="order-heading mt-3 break-words">{title}</h2>
+        {!stopped && (
+          <p className="order-muted mt-1" role="status">
+            {message}
+            {payment.needsLink && ' Track your order for payment updates.'}
+          </p>
+        )}
+        <div className="mt-5 border-y border-[var(--line)] py-4">
+          <div className="flex items-center justify-between gap-3 font-semibold">
+            <span>Order total</span>
+            <span>{formatPrice(totalPrice)}</span>
+          </div>
+          {(paymentStatus || payment.canPay) && (
+            <div className="order-muted mt-1 flex justify-between gap-3 text-sm">
+              <span>Payment</span>
+              <span className="inline-flex items-center gap-1" aria-live="polite">
+                {payment.paid && <Check size={16} aria-hidden />}
+                {payment.label}
+              </span>
+            </div>
+          )}
+          {orderId && <p className="order-muted mt-2 break-all text-left text-sm">Order ID · {orderId}</p>}
+        </div>
+        {statusLink && <CopyStatusLink key={statusLink} link={statusLink} />}
+      </div>
+    </OrderSheet>
   );
 };
 

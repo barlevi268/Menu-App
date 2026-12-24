@@ -1,169 +1,133 @@
-import React from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Minus, Plus, Trash2, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Check, Pencil, Plus, ShoppingBag, Trash2, Undo2 } from 'lucide-react';
 import type { OrderItem } from '../types';
 import { formatPrice } from '../utils/pricing';
+import OrderSheet, { QuantityControl } from './OrderSheet';
+
+export function CheckoutSteps({ step }: { step: 1 | 2 | 3 }) {
+  return (
+    <ol aria-label="Checkout progress" className="order-progress">
+      {['Bag', 'Details', 'Review'].map((label, index) => (
+        <li key={label} aria-current={index + 1 === step ? 'step' : undefined}>
+          <span>{index + 1 < step ? <Check size={15} strokeWidth={3} /> : index + 1}</span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function ItemChoices({ item }: { item: OrderItem }) {
+  const choices = [item.variant, item.optionName, ...(item.selectedAddOns ?? []).map(a => a.itemName)]
+    .filter(Boolean).join(' · ');
+  return (
+    <div className="order-muted text-sm">
+      {choices && <p>{choices}</p>}
+      {item.note && <p className="mt-1 italic whitespace-pre-line">“{item.note}”</p>}
+    </div>
+  );
+}
 
 type OrderSummaryPanelProps = {
-  isOpen: boolean;
   items: OrderItem[];
   totalPrice: number;
+  canCheckout: boolean;
+  issues: Map<string, 'unavailable' | 'changed'>;
   onClose: () => void;
-  onPlaceOrder: () => void;
-  onClear: () => void;
+  onCheckout: () => void;
+  onEdit: (item: OrderItem) => void;
   onUpdateQuantity: (id: string, quantity: number) => void;
   onRemove: (id: string) => void;
-  paperView: boolean;
+  onRestore: (item: OrderItem, index: number) => void;
 };
 
-const OrderSummaryPanel = ({
-  isOpen,
-  items,
-  totalPrice,
-  onClose,
-  onPlaceOrder,
-  onClear,
-  onUpdateQuantity,
-  onRemove,
-  paperView,
-}: OrderSummaryPanelProps) => {
-  return (
-    <AnimatePresence mode="wait">
-      {isOpen && (
-        <div className="menu-overlay" aria-hidden={!isOpen}>
-          <motion.div
-            className="menu-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={onClose}
-          />
+export default function OrderSummaryPanel({
+  items, totalPrice, canCheckout, issues, onClose, onCheckout, onEdit, onUpdateQuantity, onRemove, onRestore,
+}: OrderSummaryPanelProps) {
+  const [removed, setRemoved] = useState<{ item: OrderItem; index: number } | null>(null);
+  const count = items.reduce((sum, item) => sum + item.quantity, 0);
+  const addMore = (
+    <button type="button" onClick={onClose} className="order-text-action mx-auto">
+      <Plus size={18} /> Add more items
+    </button>
+  );
 
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            className="menu-sheet menu-sheet-lg"
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', stiffness: 240, damping: 25 }}
-          >
-            <div className="menu-sheet-header-split">
-              <div>
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">My Order</h2>
-                <p className="text-sm text-gray-500">{items.length} items in your order</p>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="menu-icon-button"
-              >
-                <X className="w-5 h-5" />
+  return (
+    <OrderSheet title="Your bag" onClose={onClose} header={<CheckoutSteps step={1} />}
+      footer={
+        <>
+          {removed && (
+            <div role="status" className="order-undo">
+              <span className="truncate">{removed.item.name} removed</span>
+              <button type="button" className="order-text-action" onClick={() => {
+                onRestore(removed.item, removed.index);
+                setRemoved(null);
+              }}>
+                <Undo2 size={16} /> Undo
               </button>
             </div>
-
-            <div className="menu-sheet-body-compact">
-              {items.length === 0 ? (
-                <div className="text-center text-gray-500 py-10">Your order is empty.</div>
-              ) : (
-                items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="border border-gray-200 dark:border-gray-800 rounded-2xl p-4 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-100">
-                          {item.name}
-                        </h3>
-                        {item.variant || item.optionName ? (
-                          <p className="text-sm text-gray-500">
-                            {[item.variant, item.optionName].filter(Boolean).join(' · ')}
-                          </p>
-                        ) : null}
-                        {(item.selectedAddOns ?? []).length > 0 ? (
-                          <p className="text-sm text-gray-500 mt-1">
-                            Add-ons:{' '}
-                            {(item.selectedAddOns ?? [])
-                              .map((entry) => entry.itemName)
-                              .join(', ')}
-                          </p>
-                        ) : null}
-                        {item.note ? (
-                          <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">Note: {item.note}</p>
-                        ) : null}
-                      </div>
-                      <div className="text-right">
-                        <div className="text-sm text-gray-500">Line total</div>
-                        <div className="text-lg font-semibold text-gray-800 dark:text-gray-100">
-                          {formatPrice(item.unitPrice * item.quantity, { paperView })}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQuantity(item.id, item.quantity - 1)}
-                          className="menu-stepper-button"
-                        >
-                          <Minus className="w-4 h-4" />
-                        </button>
-                        <span className="text-base font-semibold text-gray-800 dark:text-gray-100">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
-                          className="menu-stepper-button"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRemove(item.id)}
-                        className="flex items-center gap-2 text-sm text-red-500"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                ))
+          )}
+          {count ? (
+            <>
+              <div className="flex items-center justify-between mb-3">
+                <span>Total <span className="order-muted text-sm">({count} {count === 1 ? 'item' : 'items'})</span></span>
+                <strong aria-live="polite" className="text-xl tabular-nums">{formatPrice(totalPrice)}</strong>
+              </div>
+              {!canCheckout && <p className="order-muted mb-3 text-sm">Online ordering is currently unavailable.</p>}
+              <button type="button" onClick={onCheckout} className="order-primary" disabled={!canCheckout || issues.size > 0}>
+                Checkout <ArrowRight size={19} />
+              </button>
+            </>
+          ) : <button type="button" className="order-primary" onClick={onClose}>Browse menu</button>}
+        </>
+      }
+    >
+      {count ? (
+        <>
+          {items.map((item, index) => (
+            <article className="order-line" key={item.id}>
+              <div className="flex gap-3 items-start">
+                {item.image && <img className="w-16 h-16 rounded-2xl object-cover" src={item.image} alt=""
+                  onError={e => { e.currentTarget.hidden = true; }} />}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-[17px] font-bold">{item.name}</h3>
+                  <ItemChoices item={item} />
+                </div>
+                <strong className="tabular-nums">{formatPrice(item.unitPrice * item.quantity)}</strong>
+              </div>
+              {issues.has(item.id) && (
+                <p className="order-error mt-2">
+                  {issues.get(item.id) === 'unavailable'
+                    ? 'This item is unavailable. Remove it to check out.'
+                    : 'The price or options changed. Edit this item to confirm your choices.'}
+                </p>
               )}
-            </div>
-
-            <div className="menu-sheet-footer space-y-3">
-              <div className="flex items-center justify-between text-lg font-semibold text-gray-800 dark:text-gray-100">
-                <span>Total</span>
-                <span>{formatPrice(totalPrice, { paperView })}</span>
+              <div className="flex items-center justify-between mt-3 gap-2">
+                <QuantityControl quantity={item.quantity} name={item.name}
+                  onChange={value => onUpdateQuantity(item.id, value)} />
+                <div className="flex gap-2 items-center">
+                  {issues.get(item.id) !== 'unavailable' ? (
+                    <button type="button" className="order-text-action" aria-label={`Edit ${item.name}`}
+                      onClick={() => onEdit(item)}>
+                      <Pencil size={15} /> Edit
+                    </button>
+                  ) : null}
+                  <button type="button" className="order-icon" aria-label={`Remove ${item.name}`}
+                    onClick={() => { setRemoved({ item, index }); onRemove(item.id); }}>
+                    <Trash2 size={17} />
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-col sm:flex-row gap-3">
-                {/* <button
-                  type="button"
-                  onClick={onClear}
-                  className="menu-secondary-button-flex"
-                >
-                  Clear order bin
-                </button> */}
-                <button
-                  type="button"
-                  onClick={onPlaceOrder}
-                  disabled={items.length === 0}
-                  className="menu-primary-button-flex"
-                >
-                  Place order
-                </button>
-              </div>
-            </div>
-          </motion.div>
+            </article>
+          ))}
+          {addMore}
+        </>
+      ) : (
+        <div className="text-center py-3">
+          <div className="order-state-icon mx-auto mb-4"><ShoppingBag size={34} aria-hidden /></div>
+          <p className="font-semibold">Your bag is empty</p>
         </div>
       )}
-    </AnimatePresence>
+    </OrderSheet>
   );
-};
-
-export default OrderSummaryPanel;
+}

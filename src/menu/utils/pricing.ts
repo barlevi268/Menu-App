@@ -40,7 +40,7 @@ export const buildDisplayPrice = (row: MenuItemRow, options: PriceOptions = {}) 
   if (Array.isArray(row.options) && row.options.length > 0) {
     if (!showPriceRange) return '';
     const prices = row.options
-      .map((opt) => getOptionPrice(opt))
+      .map((opt) => opt.price == null ? getRowBasePrice(row) : getOptionPrice(opt))
       .filter((price) => Number.isFinite(price));
     if (prices.length === 0) return formatPrice(0, { paperView });
     const minPrice = Math.min(...prices);

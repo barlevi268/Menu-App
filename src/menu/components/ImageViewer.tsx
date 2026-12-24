@@ -46,6 +46,7 @@ const ImageViewer = ({ src, visible, onClose }: ImageViewerProps) => {
     >
       <div className="absolute top-4 right-4 z-[61]">
         <button
+          aria-label="Close image"
           onClick={onClose}
           className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors"
         >

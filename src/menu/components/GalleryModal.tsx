@@ -10,8 +10,6 @@ type GalleryModalProps = {
   onIndexChange: (index: number) => void;
   onClose: () => void;
   onOpenViewer: () => void;
-  activeTheme: any;
-  isCustomColor: boolean;
   resolveImage?: (url: string) => string | null;
 };
 
@@ -21,8 +19,6 @@ const GalleryModal = ({
   onIndexChange,
   onClose,
   onOpenViewer,
-  activeTheme,
-  isCustomColor,
   resolveImage,
 }: GalleryModalProps) => {
   const resolveSrc = (url: string) => resolveImage?.(url) ?? url;
@@ -42,6 +38,7 @@ const GalleryModal = ({
           <motion.div
             role="dialog"
             aria-modal="true"
+            aria-label={gallery.name}
             className="fixed max-w-2xl left-0 right-0 top-1/2 bottom-auto mx-auto bg-white dark:bg-gray-800 rounded-2xl shadow-2xl overflow-hidden"
             initial={{ y: '100%', opacity: 0, scale: 0.9 }}
             animate={{ y: '-50%', opacity: 1, scale: 1 }}
@@ -63,7 +60,7 @@ const GalleryModal = ({
                 {gallery.name}
               </h2>
 
-              <div className="relative w-full px-5 h-100 bg-gray-100 dark:bg-gray-800 overflow-hidden group">
+              <div className="relative w-full px-5 h-[min(60dvh,440px)] bg-gray-100 dark:bg-gray-800 overflow-hidden group">
                 <motion.div
                   key={imageIndex}
                   drag="x"
@@ -108,6 +105,7 @@ const GalleryModal = ({
                 </motion.div>
 
                 <button
+                  aria-label="Previous image"
                   onClick={() =>
                     onIndexChange(
                       imageIndex === 0 ? gallery.images.length - 1 : imageIndex - 1
@@ -119,6 +117,7 @@ const GalleryModal = ({
                 </button>
 
                 <button
+                  aria-label="Next image"
                   onClick={() => onIndexChange((imageIndex + 1) % gallery.images.length)}
                   className="absolute right-8 top-1/2 -translate-y-1/2 z-10 p-2 rounded-full bg-black/50 hover:bg-black/70 transition-all duration-200"
                 >
@@ -138,14 +137,9 @@ const GalleryModal = ({
                       onClick={() => onIndexChange(index)}
                       className={`flex-shrink-0 w-16 h-16 rounded-lg overflow-hidden border-2 transition-colors ${
                         index === imageIndex
-                          ? `border-gray-800 dark:border-gray-200 ${isCustomColor ? '' : `${activeTheme.border}`}`
+                          ? 'menu-accent-border'
                           : 'border-gray-300 dark:border-gray-600'
                       }`}
-                      style={
-                        index === imageIndex && isCustomColor
-                          ? { borderColor: activeTheme.border }
-                          : undefined
-                      }
                     >
                       <img
                         src={resolveSrc(image)}

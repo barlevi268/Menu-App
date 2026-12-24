@@ -82,6 +82,7 @@ export type MenuAddOnGroup = {
   groupName?: string;
   name?: string;
   sequence?: number;
+  preselectedItems?: string[];
   minSelect?: number;
   maxSelect?: number;
   required?: boolean;
@@ -111,6 +112,7 @@ export type MenuItem = MenuItemRow & {
   image?: string | null;
   category?: string;
   menuType?: string;
+  outofstock?: boolean;
   addOnGroupAssignments?: MenuAddOnGroupAssignment[];
   addOnGroups?: MenuAddOnGroup[];
 };

@@ -1,6 +1,7 @@
-import React from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronLeft, RefreshCcw } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, ExternalLink, RefreshCw, Truck, Utensils } from 'lucide-react';
+import { formatStatus, getPaymentState, isActiveOrderStatus, isStoppedOrder, normalizeStatus } from '../utils/orderStatus';
+import { formatPrice } from '../utils/pricing';
+import OrderSheet from './OrderSheet';
 
 type OrderStatusPanelProps = {
   isOpen: boolean;
@@ -12,22 +13,33 @@ type OrderStatusPanelProps = {
   isLoading: boolean;
   error: string | null;
   paymentLink?: string | null;
-  onPay?: () => void;
+  onPay: () => void;
   onClose: () => void;
   onRefresh: () => void;
-  onBackToMenu: () => void;
 };
 
-const formatStatus = (value: string | null) => {
-  if (!value) return 'Unknown';
-  return value.replace(/[-_]+/g, ' ').trim();
-};
-
-const formatDateTime = (value: string | null) => {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+const statusDetails = (status: string, isLoading: boolean) => {
+  switch (status) {
+    case '':
+      return isLoading
+        ? { Icon: Clock, title: 'Checking your order…' }
+        : { Icon: AlertCircle, title: 'Status unavailable' };
+    case 'received':
+      return { Icon: Clock, title: 'Order received' };
+    case 'accepted':
+      return { Icon: CheckCircle2, title: 'Order accepted' };
+    case 'processing':
+    case 'preparing':
+      return { Icon: Utensils, title: 'In the kitchen' };
+    case 'in delivery':
+    case 'out for delivery':
+      return { Icon: Truck, title: 'On the way' };
+    default:
+      return {
+        Icon: isStoppedOrder(status) ? AlertCircle : CheckCircle2,
+        title: formatStatus(status),
+      };
+  }
 };
 
 const OrderStatusPanel = ({
@@ -43,109 +55,86 @@ const OrderStatusPanel = ({
   onPay,
   onClose,
   onRefresh,
-  onBackToMenu,
 }: OrderStatusPanelProps) => {
-  const displayStatus = isLoading && !status ? 'Checking...' : formatStatus(status);
-  const displayPaymentStatus = paymentStatus ? formatStatus(paymentStatus) : 'Unknown';
-  const isPaid = paymentStatus === 'paid';
+  if (!isOpen) return null;
+  const { Icon, title } = statusDetails(normalizeStatus(status), isLoading);
+  const payment = getPaymentState(status, paymentStatus, paymentLink);
+  const updated = updatedAt ? new Date(updatedAt) : null;
+  const amount = typeof paymentAmount === 'number' ? formatPrice(paymentAmount) : null;
 
   return (
-    <AnimatePresence mode="wait">
-      {isOpen && (
-        <div className="menu-overlay" aria-hidden={!isOpen}>
-          <motion.div
-            className="menu-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+    <OrderSheet
+      title="Track order"
+      onClose={onClose}
+      footer={
+        <div className="space-y-2">
+          {payment.canPay && (
+            <button type="button" className="order-primary" onClick={onPay}>
+              Pay {amount ?? 'now'} <ExternalLink size={17} aria-hidden />
+              <span className="sr-only">in a new tab</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={payment.canPay ? 'order-secondary' : 'order-primary'}
             onClick={onClose}
-          />
-
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            className="menu-sheet menu-sheet-md"
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', stiffness: 240, damping: 25 }}
           >
-            <div className="menu-sheet-header">
-              <button type="button" onClick={onClose} className="menu-icon-button">
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <div>
-                <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Order Status</h2>
-                <p className="text-sm text-gray-500">Live updates for your order.</p>
-              </div>
+            Back to menu
+          </button>
+        </div>
+      }
+    >
+      <div className="flex items-center gap-3 rounded-2xl bg-[var(--tint)] p-4" role="status">
+        <Icon aria-hidden size={30} className="shrink-0" />
+        <div>
+          <h3 className="text-lg font-bold">{title}</h3>
+          {isActiveOrderStatus(status) && !error && (
+            <p className="order-muted text-sm">Updates automatically</p>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <p role="alert" className="order-error mt-3">
+          We couldn’t get the latest update. Check your connection and refresh.
+        </p>
+      )}
+      {(status || paymentStatus || amount) && (
+        <div className="my-4 border-b border-[var(--line)] pb-4">
+          <div className="flex items-center justify-between gap-3">
+            <span>Payment</span>
+            <span className="font-semibold" aria-live="polite">{payment.label}</span>
+          </div>
+          {amount && (
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <span>Amount</span>
+              <span className="font-semibold">{amount}</span>
             </div>
-
-            <div className="menu-sheet-body">
-              {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                  {error}
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <div className="text-xs uppercase tracking-wide text-gray-500">Order ID</div>
-                <div className="text-sm font-semibold text-gray-800 dark:text-gray-100 break-all">
-                  {orderId || '—'}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-gray-200 dark:border-gray-800 p-4 space-y-2">
-                <div className="text-xs uppercase tracking-wide text-gray-500">Status</div>
-                <div className="text-lg font-semibold text-gray-800 dark:text-gray-100">
-                  {displayStatus}
-                </div>
-                <div className="text-xs text-gray-500">Updated {formatDateTime(updatedAt)}</div>
-              </div>
-
-              <div className="rounded-2xl border border-gray-200 dark:border-gray-800 p-4 space-y-2">
-                <div className="text-xs uppercase tracking-wide text-gray-500">Payment</div>
-                <div className="flex items-center justify-between">
-                  <div className={`text-lg font-semibold ${isPaid ? 'text-emerald-600' : 'text-gray-800 dark:text-gray-100'}`}>
-                    {displayPaymentStatus}
-                  </div>
-                  {typeof paymentAmount === 'number' && (
-                    <div className="text-sm text-gray-500">₱{paymentAmount.toFixed(2)}</div>
-                  )}
-                </div>
-                {!isPaid && paymentLink && onPay && (
-                  <button type="button" className="menu-primary-button" onClick={onPay}>
-                    Pay now
-                  </button>
-                )}
-                {isPaid && (
-                  <div className="text-xs text-emerald-600">Payment received</div>
-                )}
-              </div>
-
-              
-            </div>
-
-            <div className="menu-sheet-footer space-y-3">
-              <button
-                type="button"
-                onClick={onRefresh}
-                className="menu-secondary-button"
-                disabled={isLoading}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <RefreshCcw className="w-4 h-4" />
-                  Refresh status
-                </span>
-              </button>
-              <button type="button" onClick={onBackToMenu} className="menu-primary-button">
-                Back to menu
-              </button>
-            </div>
-          </motion.div>
+          )}
+          {payment.needsLink && (
+            <p className="order-muted mt-2 text-sm">No payment link yet. Check back here for updates.</p>
+          )}
         </div>
       )}
-    </AnimatePresence>
+      {orderId && <p className="order-muted mt-4 break-all text-sm">Order ID · {orderId}</p>}
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 text-sm">
+        {updated && Number.isFinite(updated.getTime()) && (
+          <span className="order-muted">
+            Updated {updated.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+          </span>
+        )}
+        <button
+          type="button"
+          className="order-text-action disabled:opacity-60"
+          onClick={onRefresh}
+          disabled={isLoading}
+          aria-label="Refresh status"
+        >
+          <RefreshCw size={16} aria-hidden className={isLoading ? 'animate-spin' : ''} />
+          Refresh
+        </button>
+      </div>
+    </OrderSheet>
   );
 };
 

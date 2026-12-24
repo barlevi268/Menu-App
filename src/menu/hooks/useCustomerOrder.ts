@@ -18,6 +18,9 @@ const EMPTY_STATE: CustomerOrderState = {
   updatedAt: null,
 };
 
+const PENDING_KEY = 'customer-order:pending';
+const isValidQuantity = (quantity: number) => Number.isSafeInteger(quantity) && quantity > 0;
+
 const normalizeSelectedAddOns = (value: unknown): OrderItem['selectedAddOns'] => {
   if (!Array.isArray(value)) return [];
   return value
@@ -45,12 +48,19 @@ const safeParse = (value: string | null): CustomerOrderState | null => {
     if (!parsed || typeof parsed !== 'object') return null;
     return {
       items: Array.isArray(parsed.items)
-        ? parsed.items.map((item) => ({
-            ...item,
-            selectedAddOns: normalizeSelectedAddOns(
-              (item as Partial<OrderItem>)?.selectedAddOns
-            ),
-          }))
+        ? parsed.items
+            .filter(
+              (item) =>
+                item?.id &&
+                item.productId &&
+                isValidQuantity(item.quantity) &&
+                Number.isFinite(item.unitPrice) &&
+                item.unitPrice >= 0
+            )
+            .map((item) => ({
+              ...item,
+              selectedAddOns: normalizeSelectedAddOns(item.selectedAddOns),
+            }))
         : [],
       customer: {
         name: parsed.customer?.name ?? '',
@@ -74,9 +84,13 @@ const safeParse = (value: string | null): CustomerOrderState | null => {
 };
 
 const loadState = (key: string): CustomerOrderState => {
-  if (typeof window === 'undefined') return { ...EMPTY_STATE };
-  const stored = safeParse(window.localStorage.getItem(key));
-  return stored ?? { ...EMPTY_STATE };
+  if (typeof window === 'undefined') return EMPTY_STATE;
+  try {
+    return safeParse(window.localStorage.getItem(key)) ?? EMPTY_STATE;
+  } catch {
+    // Storage can be blocked in embedded menus. Keep the cart in memory.
+    return EMPTY_STATE;
+  }
 };
 
 const createLineItemId = () => {
@@ -95,6 +109,7 @@ const buildAddOnSignature = (item: Pick<OrderItem, 'selectedAddOns'>) =>
 const isSameItem = (a: OrderItem, b: OrderItemDraft) => {
   return (
     a.productId === b.productId &&
+    a.unitPrice === b.unitPrice &&
     (a.optionName ?? '') === (b.optionName ?? '') &&
     (a.variant ?? '') === (b.variant ?? '') &&
     (a.note ?? '') === (b.note ?? '') &&
@@ -106,6 +121,7 @@ export type CustomerOrderActions = {
   addItem: (item: OrderItemDraft) => void;
   updateItemQuantity: (id: string, quantity: number) => void;
   removeItem: (id: string) => void;
+  restoreItem: (item: OrderItem, index: number) => void;
   clearItems: () => void;
   updateCustomer: (patch: Partial<CustomerDetails>) => void;
   updateItemNote: (id: string, note: string) => void;
@@ -113,86 +129,70 @@ export type CustomerOrderActions = {
 
 export const useCustomerOrder = (companyId?: string | null) => {
   const storageKey = useMemo(
-    () => (companyId ? `customer-order:${companyId}` : 'customer-order:pending'),
+    () => (companyId ? `customer-order:${companyId}` : PENDING_KEY),
     [companyId]
   );
   const [state, setState] = useState<CustomerOrderState>(() => loadState(storageKey));
-  const activeKeyRef = useRef(storageKey);
+  const [activeKey, setActiveKey] = useState(storageKey);
+  const lastSavedKey = useRef(storageKey);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (activeKeyRef.current === storageKey) return;
-
+  // Switch before committing so the previous company's cart is never shown or saved under this key.
+  if (activeKey !== storageKey) {
     const nextState = loadState(storageKey);
-    const pendingKey = 'customer-order:pending';
-    if (storageKey !== pendingKey && activeKeyRef.current === pendingKey) {
-      const pendingState = loadState(pendingKey);
-      const hasPending =
-        pendingState.items.length > 0 ||
-        pendingState.customer.name ||
-        pendingState.customer.phone ||
-        pendingState.customer.notes;
-
-      if (hasPending && nextState.items.length === 0) {
-        setState(pendingState);
-        try {
-          window.localStorage.removeItem(pendingKey);
-        } catch {
-          // ignore
-        }
-      } else {
-        setState(nextState);
-      }
-    } else {
-      setState(nextState);
-    }
-
-    activeKeyRef.current = storageKey;
-  }, [storageKey]);
+    const hasPending =
+      activeKey === PENDING_KEY &&
+      (state.items.length > 0 || state.customer.name || state.customer.phone || state.customer.notes);
+    setState(hasPending && nextState.items.length === 0 ? state : nextState);
+    setActiveKey(storageKey);
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(state));
+      if (lastSavedKey.current === PENDING_KEY && storageKey !== PENDING_KEY) {
+        window.localStorage.removeItem(PENDING_KEY);
+      }
+      lastSavedKey.current = storageKey;
     } catch {
       // ignore storage errors
     }
   }, [state, storageKey]);
 
   const addItem = useCallback((draft: OrderItemDraft) => {
+    if (!isValidQuantity(draft.quantity) || !Number.isFinite(draft.unitPrice) || draft.unitPrice < 0) {
+      return;
+    }
+    const line: OrderItem = {
+      ...draft,
+      id: draft.id ?? createLineItemId(),
+      image: draft.image ?? null,
+      variant: draft.variant ?? null,
+      optionName: draft.optionName ?? null,
+      selectedAddOns: normalizeSelectedAddOns(draft.selectedAddOns),
+      note: draft.note ?? '',
+    };
     setState((prev) => {
-      const existing = prev.items.find((item) => isSameItem(item, draft));
-      const updatedItems = existing
-        ? prev.items.map((item) =>
-            item.id === existing.id
-              ? { ...item, quantity: item.quantity + draft.quantity }
-              : item
-          )
-        : [
-            ...prev.items,
-            {
-              id: draft.id ?? createLineItemId(),
-              productId: draft.productId,
-              name: draft.name,
-              image: draft.image ?? null,
-              variant: draft.variant ?? null,
-              optionName: draft.optionName ?? null,
-              selectedAddOns: normalizeSelectedAddOns(draft.selectedAddOns),
-              note: draft.note ?? '',
-              quantity: draft.quantity,
-              unitPrice: draft.unitPrice,
-            },
-          ];
-
-      return {
-        ...prev,
-        items: updatedItems,
-        updatedAt: new Date().toISOString(),
-      };
+      const items = [...prev.items];
+      const editIndex = items.findIndex((item) => item.id === draft.id);
+      const matchIndex = items.findIndex((item, i) => i !== editIndex && isSameItem(item, line));
+      if (matchIndex >= 0) {
+        const match = items[matchIndex];
+        const quantity = match.quantity + line.quantity;
+        if (!isValidQuantity(quantity)) return prev;
+        items[matchIndex] = { ...line, id: match.id, quantity };
+        if (editIndex >= 0) items.splice(editIndex, 1);
+      } else if (editIndex >= 0) {
+        items[editIndex] = line;
+      } else {
+        items.push(line);
+      }
+      return { ...prev, items, updatedAt: new Date().toISOString() };
     });
   }, []);
 
   const updateItemQuantity = useCallback((id: string, quantity: number) => {
+    if (!Number.isSafeInteger(quantity)) return;
     setState((prev) => {
       if (quantity <= 0) {
         return {
@@ -217,6 +217,15 @@ export const useCustomerOrder = (companyId?: string | null) => {
       items: prev.items.filter((item) => item.id !== id),
       updatedAt: new Date().toISOString(),
     }));
+  }, []);
+
+  const restoreItem = useCallback((item: OrderItem, index: number) => {
+    setState((prev) => {
+      if (prev.items.some((line) => line.id === item.id)) return prev;
+      const items = [...prev.items];
+      items.splice(Math.max(0, index), 0, item);
+      return { ...prev, items, updatedAt: new Date().toISOString() };
+    });
   }, []);
 
   const clearItems = useCallback(() => {
@@ -258,6 +267,7 @@ export const useCustomerOrder = (companyId?: string | null) => {
     addItem,
     updateItemQuantity,
     removeItem,
+    restoreItem,
     clearItems,
     updateCustomer,
     updateItemNote,

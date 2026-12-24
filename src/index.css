@@ -71,159 +71,6 @@
     @apply absolute inset-0 bg-black;
   }
 
-  .menu-sheet {
-    @apply fixed inset-x-0 bottom-0 top-16 mx-auto bg-white dark:bg-gray-900 rounded-t-3xl shadow-2xl overflow-hidden flex flex-col;
-  }
-
-  .menu-sheet-md {
-    @apply max-w-xl;
-  }
-
-  .menu-sheet-lg {
-    @apply max-w-2xl;
-  }
-
-  .menu-sheet-header {
-    @apply flex items-center gap-3 px-6 py-4 border-b dark:border-gray-800;
-  }
-
-  .menu-sheet-header-split {
-    @apply flex items-center justify-between px-6 py-4 border-b dark:border-gray-800;
-  }
-
-  .menu-sheet-body {
-    @apply flex-1 overflow-auto px-6 py-6 space-y-4;
-  }
-
-  .menu-sheet-body-compact {
-    @apply flex-1 overflow-auto px-6 py-4 space-y-4;
-  }
-
-  .menu-sheet-footer {
-    @apply px-6 py-4 border-t dark:border-gray-800;
-  }
-
-  .menu-sheet-footer-stack {
-    @apply w-full px-6 py-4 border-t dark:border-gray-800 flex flex-col gap-3;
-  }
-
-  .menu-icon-button {
-    @apply w-10 h-10 rounded-full border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300;
-  }
-
-  .menu-input {
-    @apply mt-2 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-700 dark:text-gray-200;
-  }
-
-  .menu-primary-button {
-    @apply w-full rounded-full bg-gray-800 text-white py-3 font-semibold disabled:bg-gray-400;
-  }
-
-  .menu-primary-button-flex {
-    @apply flex-1 rounded-full bg-gray-800 text-white py-3 font-semibold disabled:bg-gray-400;
-  }
-
-  .menu-primary-button-cta {
-    @apply w-full rounded-full bg-gray-800 text-white py-3 font-semibold tracking-wide hover:bg-gray-800 transition;
-  }
-
-  .menu-add-btn {
-    @apply relative overflow-hidden flex items-center justify-center gap-2;
-  }
-
-  .menu-add-btn:active {
-    transform: scale(0.96);
-  }
-
-  .menu-add-btn-text {
-    @apply flex items-center gap-2 transition-opacity;
-  }
-
-  .menu-add-btn-text svg {
-    width: 20px;
-    height: 20px;
-    stroke: #fff;
-    fill: none;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .menu-add-btn-check {
-    @apply absolute inset-0 flex items-center justify-center gap-2 opacity-0;
-    transform: scale(0.6) translateY(4px);
-    transition: opacity 0.2s 0.05s, transform 0.3s cubic-bezier(.34,1.56,.64,1) 0.05s;
-  }
-
-  .menu-add-btn-check svg {
-    width: 20px;
-    height: 20px;
-    stroke: #fff;
-    fill: none;
-    stroke-width: 2.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    stroke-dasharray: 20;
-    stroke-dashoffset: 20;
-    transition: stroke-dashoffset 0.4s cubic-bezier(.34,1.56,.64,1) 0.15s;
-  }
-
-  .menu-add-btn.success .menu-add-btn-text {
-    opacity: 0;
-  }
-
-  .menu-add-btn.success .menu-add-btn-check {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-
-  .menu-add-btn.success .menu-add-btn-check svg {
-    stroke-dashoffset: 0;
-  }
-
-  .menu-secondary-button {
-    @apply w-full rounded-full border border-gray-300 dark:border-gray-700 py-3 text-gray-700 dark:text-gray-200;
-  }
-
-  .menu-secondary-button-flex {
-    @apply flex-1 rounded-full border border-gray-300 dark:border-gray-700 py-3 text-gray-700 dark:text-gray-200;
-  }
-
-  .menu-stepper-button {
-    @apply w-9 h-9 rounded-full border border-gray-300 dark:border-gray-700 flex items-center justify-center text-gray-700 dark:text-gray-200;
-  }
-
-  .menu-stepper-button-muted {
-    @apply w-9 h-9 rounded-full border border-gray-300 dark:border-gray-600 flex items-center justify-center text-gray-700 dark:text-gray-200;
-  }
-
-  .menu-fab-wrapper {
-    @apply fixed bottom-6 left-0 right-0 z-40 flex justify-center px-4;
-  }
-
-  .menu-fab-button {
-    @apply w-full max-w-md rounded-full bg-gray-700 text-white shadow-lg px-5 py-4 flex items-center justify-between gap-3 hover:bg-gray-800/90 transition dark:bg-gray-50/90 dark:backdrop-blur-md;
-    transition-timing-function: cubic-bezier(.34,1.56,.64,1);
-    transition-duration: 300ms;
-  }
-
-  .menu-fab-text {
-    @apply flex items-center gap-2 text-sm font-semibold text-gray-50 dark:text-gray-800;
-  }
-
-  .menu-fab-count {
-    @apply w-8 h-8 rounded-full bg-white/15 dark:bg-gray-500/15 flex items-center justify-center text-xs font-bold;
-    transition: transform 0.28s cubic-bezier(.34,1.56,.64,1);
-  }
-
-  .menu-fab-button.pop {
-    transform: scale(1.18);
-  }
-
-  .menu-fab-count.pop {
-    transform: scale(1.3);
-  }
-
   .menu-detail-panel {
     @apply relative w-full mx-auto rounded-t-2xl shadow-xl overflow-hidden flex flex-col;
     max-height: calc(100dvh - 1.5rem);
@@ -245,63 +92,42 @@
     @apply p-6 space-y-6;
   }
 
-  .menu-detail-cta {
-    @apply absolute bottom-0 left-0 right-0 px-6 pb-6 pt-4 border-t dark:border-gray-700 bg-white/90 dark:bg-gray-800/90 backdrop-blur-md;
-  }
-
-  .menu-morph-outer {
-    position: fixed;
-    pointer-events: none;
-    z-index: 9999;
-  }
-
-  .menu-morph-inner {
-    overflow: hidden;
-  }
-
-  .menu-ripple {
-    position: absolute;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.35);
-    transform: scale(0);
-    animation: menu-ripple-anim 0.55s linear forwards;
-    pointer-events: none;
-  }
-
-  .menu-particle {
-    position: fixed;
-    border-radius: 9999px;
-    pointer-events: none;
-    z-index: 10000;
-  }
 }
 
-@layer utilities {
-  @keyframes menu-ripple-anim {
-    to {
-      transform: scale(4);
-      opacity: 0;
-    }
-  }
-  @keyframes menu-pointer-float {
-    0%, 100% {
-      transform: translateY(4px);
-    }
-    50% {
-      transform: translateY(5-px);
-    }
-  }
-
-  .menu-pointer-float {
-    animation: menu-pointer-float 2s ease-in-out infinite;
-  }
+.menu-brand {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-height: 136px;
+  padding: 24px 20px;
+  text-align: center;
+  background: var(--brand-color);
+  color: var(--brand-foreground);
 }
-
-.bg-img {
-  background-image: url('https://fra.cloud.appwrite.io/v1/storage/buckets/687dd5ef002a30eca0f9/files/687ee53f0019face69e7/view?project=67d54dea00199fd0947e&mode=admin');
-  background-size: cover;
-  background-position: center;
+.menu-brand[data-cover] {
+  min-height: clamp(170px, 24vw, 260px);
+  color: white;
 }
+.menu-brand-cover, .menu-brand[data-cover]::before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.menu-brand-cover { object-fit: cover; z-index: -2; }
+.menu-brand[data-cover]::before { content: ''; background: rgb(0 0 0 / 58%); z-index: -1; }
+.menu-brand-content { width: min(100%, 42rem); }
+.menu-brand-name {
+  font-size: clamp(1.5rem, 5vw, 2.75rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -.03em;
+  overflow-wrap: anywhere;
+}
+.menu-brand-logo { width: auto; height: auto; max-width: min(100%, 240px); max-height: 100px; margin: auto; object-fit: contain; }
+.menu-selected { background-color: var(--brand-color); color: var(--brand-foreground); }
+.menu-accent-border { border-color: var(--brand-color); }
 
 /* Utility: clamp text to 2 lines with ellipsis */
 .truncate-2 {
@@ -320,8 +146,4 @@
 
 .font-italiana {
   font-family: "Italiana", serif;
-}
-
-.animate-ping-slow {
-  animation: ping 2.5s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
