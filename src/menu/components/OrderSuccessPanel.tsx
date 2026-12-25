@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { AlertCircle, Check, Copy, ExternalLink, X } from 'lucide-react';
+import { AlertCircle, Check, Copy, ExternalLink, Sparkles, X } from 'lucide-react';
 import { formatStatus, getPaymentState, isStoppedOrder, normalizeStatus } from '../utils/orderStatus';
 import { formatPrice } from '../utils/pricing';
 import OrderSheet from './OrderSheet';
+import './OrderSuccessPanel.css';
 
 type OrderSuccessPanelProps = {
   isOpen: boolean;
@@ -118,8 +119,10 @@ const OrderSuccessPanel = ({
         {stopped ? (
           <AlertCircle className="mx-auto text-[var(--danger)]" size={48} aria-hidden />
         ) : (
-          <div className="order-state-icon mx-auto motion-safe:animate-[order-pop_.48s_ease-out]">
-            <Check size={40} strokeWidth={2.5} aria-hidden />
+          <div className="order-state-icon relative mx-auto motion-safe:animate-[order-pop_.48s_ease-out]" aria-hidden>
+            <Sparkles size={22} className="order-spark -left-7 bottom-2" />
+            <Check size={40} strokeWidth={2.5} className="order-confirmation-check" />
+            <Sparkles size={28} className="order-spark -right-8 top-2" />
           </div>
         )}
         <h2 className="order-heading mt-3 break-words">{title}</h2>

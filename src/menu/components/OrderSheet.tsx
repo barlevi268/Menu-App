@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { ArrowLeft, Minus, Plus, X } from 'lucide-react';
+import MenuDialog from './MenuDialog';
 
 type SheetProps = {
   title: string;
@@ -12,23 +13,16 @@ type SheetProps = {
   footer?: ReactNode;
   children: ReactNode;
   className?: string;
+  direction?: 'forward' | 'back';
 };
 
 export default function OrderSheet({
   title, onClose, onBack, backLabel = 'Back', busy, header, hideHeader,
-  footer, children, className = '',
+  footer, children, className = '', direction,
 }: SheetProps) {
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
   return (
-    <dialog
-      ref={ref}
+    <MenuDialog
+      data-direction={direction}
       className={`order-sheet ${className}`}
       aria-label={title}
       onCancel={(event) => {
@@ -60,7 +54,7 @@ export default function OrderSheet({
       )}
       <div className="order-sheet-body">{children}</div>
       {footer && <div className="order-sheet-footer">{footer}</div>}
-    </dialog>
+    </MenuDialog>
   );
 }
 
@@ -75,7 +69,9 @@ export function QuantityControl({ name, quantity, onChange }: QuantityProps) {
     <div className="order-quantity" role="group" aria-label={`Quantity of ${name}`}>
       <button type="button" disabled={quantity <= 1} aria-label={`Decrease ${name} quantity`}
         onClick={() => onChange(quantity - 1)}><Minus size={17} /></button>
-      <span aria-live="polite" className="min-w-5 text-center tabular-nums">{quantity}</span>
+      <span aria-live="polite" className="min-w-5 text-center tabular-nums">
+        <span className="order-value" key={quantity}>{quantity}</span>
+      </span>
       <button type="button" aria-label={`Increase ${name} quantity`}
         onClick={() => onChange(quantity + 1)}><Plus size={17} /></button>
     </div>

@@ -1,0 +1,25 @@
+.order-spark {
+  position: absolute;
+  pointer-events: none;
+  color: var(--focus);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .order-confirmation-check {
+    stroke-dasharray: 24;
+    animation: order-draw-check .28s ease-out .16s backwards;
+  }
+  .order-spark { animation: order-sparkle .6s ease-out .29s; }
+  .order-spark:last-child { animation-delay: .38s; }
+}
+
+/* Lucide's check path begins at the upper right. Draw from the short end. */
+@keyframes order-draw-check {
+  from { stroke-dashoffset: -24; }
+}
+@keyframes order-sparkle {
+  from { transform: translateY(10px) rotate(-25deg) scale(.3); }
+  35% { opacity: 1; transform: scale(1.1); }
+  to { opacity: 0; transform: translateY(-12px) rotate(20deg) scale(.65); }
+}

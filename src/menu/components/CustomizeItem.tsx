@@ -111,7 +111,7 @@ export default function CustomizeItem({
   const [attempted, setAttempted] = useState(false);
   const groupRefs = useRef<Record<string, HTMLFieldSetElement | null>>({});
   const [failedImage, setFailedImage] = useState<string | null>(null);
-  const viewer = useRef<HTMLDialogElement>(null);
+  const [viewerOpen, setViewerOpen] = useState(false);
   const hasImage = imageSrc && imageSrc !== failedImage;
   const selectedOption = options[optionIndex] ?? options[0];
   const currentVariant = selectedOption?.variant || null;
@@ -179,7 +179,9 @@ export default function CustomizeItem({
       <QuantityControl name={name} quantity={quantity} onChange={setQuantity} />
       <button type="button" className="order-primary item-submit" onClick={saveItem}>
         <span>{editingItem ? 'Save changes' : 'Add to bag'}</span>
-        <span aria-live="polite" className="tabular-nums">{formatPrice(quantity * unitPrice)}</span>
+        <span aria-live="polite" className="tabular-nums">
+          <span className="order-value" key={quantity * unitPrice}>{formatPrice(quantity * unitPrice)}</span>
+        </span>
       </button>
     </div>
   );
@@ -199,19 +201,14 @@ export default function CustomizeItem({
             type="button"
             className="block w-full cursor-zoom-in"
             aria-label={`Enlarge photo of ${name}`}
-            onClick={() => viewer.current?.showModal()}
+            onClick={() => setViewerOpen(true)}
           >
             <img src={imageSrc} alt="" onError={() => setFailedImage(imageSrc)} />
             <ZoomIn size={32} aria-hidden="true" className="absolute left-4 bottom-4 rounded-full bg-black/50 p-1.5 text-white" />
           </button>
-          <dialog
-            ref={viewer}
-            aria-label={`Photo of ${name}`}
-            className="h-full w-full max-h-full max-w-full overflow-hidden p-0 bg-black"
-            onCancel={(event) => event.stopPropagation()}
-          >
-            <ImageViewer src={imageSrc} visible onClose={() => viewer.current?.close()} />
-          </dialog>
+          {viewerOpen && (
+            <ImageViewer src={imageSrc} label={`Photo of ${name}`} onClose={() => setViewerOpen(false)} />
+          )}
         </div>
       )}
 

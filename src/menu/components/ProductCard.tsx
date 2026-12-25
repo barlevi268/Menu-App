@@ -24,7 +24,7 @@ const ProductCard = ({
   const resolvedImage = imageSrc ?? product.image ?? null;
   return (
     <div
-      className="relative bg-white dark:bg-gray-800 rounded-xl shadow-md overflow-hidden mb-4 cursor-pointer transform transition-all hover:scale-[1.02] hover:shadow-lg"
+      className="relative bg-white dark:bg-gray-800 rounded-xl shadow-md overflow-hidden mb-4 cursor-pointer motion-safe:transition-all motion-safe:hover:scale-[1.02] hover:shadow-lg"
       onClick={() => onSelect(product)}
     >
       <div className="flex items-start p-3">
@@ -83,7 +83,7 @@ const ProductCard = ({
           <img
             src={resolvedImage}
             alt={product.name || 'product image'}
-            className={`w-32 h-24 object-cover rounded-md flex-shrink-0 ml-3 transition-opacity duration-300 ${
+            className={`w-32 h-24 object-cover rounded-md flex-shrink-0 ml-3 motion-safe:transition-opacity duration-300 ${
               loadedImages.has(resolvedImage) ? 'opacity-100' : 'opacity-0'
             }`}
           />

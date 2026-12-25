@@ -1,4 +1,6 @@
 .order-flow {
+  --ease-out: cubic-bezier(.2,.8,.25,1);
+  --spring: cubic-bezier(.2,.95,.35,1.26);
   --ink: #18181b;
   --muted: #52525b;
   --paper: #fafafa;
@@ -70,10 +72,17 @@
 }
 .order-quantity button { width: 42px; height: 42px; border-radius: 50%; }
 .order-flow :is(.order-primary,.order-secondary,.order-icon,.order-quantity button):disabled { opacity: .45; }
-.order-flow :is(.order-primary,.order-secondary,.order-icon,.order-quantity button):enabled:active { transform: scale(.96); }
+@media (prefers-reduced-motion: no-preference) {
+  .order-flow :is(.order-primary,.order-secondary,.order-icon,.order-quantity button):enabled:active { transform: scale(.96); }
+  .order-flow .order-quantity button:enabled:active { transform: scale(.82); }
+}
 @media (hover:hover) {
   .order-flow :is(.order-icon,.order-secondary,.order-quantity button):enabled:hover { background: var(--tint); }
-  .order-primary:enabled:hover { box-shadow: 0 4px 12px #28151124; transform: translateY(-1px); }
+  .order-primary:enabled:hover { box-shadow: 0 4px 12px #28151124; }
+}
+@media (hover:hover) and (prefers-reduced-motion: no-preference) {
+  .order-primary .lucide-arrow-right { transition: transform .24s var(--spring); }
+  .order-primary:enabled:hover .lucide-arrow-right { transform: translateX(3px); }
 }
 .order-input {
   display: block;
@@ -107,7 +116,7 @@ html:has(.order-sheet[open]) { overflow: hidden; }
   box-shadow: 0 12px 64px #24140e30;
   overflow-wrap: anywhere;
 }
-.order-sheet[open] { display: flex; flex-direction: column; animation: order-enter .26s cubic-bezier(.2,.8,.25,1); }
+.order-sheet[open] { display: flex; flex-direction: column; }
 .order-sheet::backdrop { background: rgb(34 18 9 / 50%); backdrop-filter: blur(3px); }
 .order-sheet-header { flex: none; padding: 20px var(--pad) 0; }
 .order-sheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--pad); }
@@ -125,8 +134,33 @@ html:has(.order-sheet[open]) { overflow: hidden; }
   .order-sheet-footer { padding-block: 10px; }
   .order-heading { font-size: 24px; }
 }
-@keyframes order-enter { from { opacity: 0; transform: translateY(24px); } }
+@keyframes order-fade { from { opacity: 0; } }
+@keyframes order-enter { from { opacity: 0; transform: translateY(38px); } }
+@keyframes order-zoom { from { opacity: 0; transform: translateY(10px) scale(.95); } }
+@keyframes order-step { from { opacity: .2; transform: translateX(var(--step-offset)); } }
+@keyframes order-rise { from { opacity: .25; transform: translateY(9px); } }
 @keyframes order-pop { 0% { transform: scale(.8) rotate(-7deg); } 65% { transform: scale(1.08) rotate(4deg); } }
+@keyframes order-tick {
+  from { transform: translateY(3px) scale(.96); }
+  46% { transform: translateY(-2px) scale(1.07); }
+}
+.order-value { display: inline-block; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .order-sheet[open]:not([data-direction]) { animation: order-enter .32s var(--spring); }
+  .order-sheet[open]:not([data-direction])::backdrop { animation: order-fade .18s ease-out; }
+  /* Keep the backdrop steady when stepping through checkout. */
+  .order-sheet[data-direction=forward] { --step-offset: var(--pad); }
+  .order-sheet[data-direction=back] { --step-offset: calc(-1 * var(--pad)); }
+  .order-sheet[data-direction] :is(.order-heading,.order-sheet-body > *) { animation: order-step .24s var(--ease-out); }
+  .order-progress li[aria-current] span { animation: order-pop .3s ease-out; }
+  .order-methods label { transition: background-color .18s, border-color .18s, box-shadow .18s; }
+  .order-methods input:checked ~ svg { animation: order-pop .26s ease-out; }
+  .order-address, .order-undo, .order-error, .order-bag-label { animation: order-rise .2s var(--ease-out); }
+  .order-value { animation: order-tick .25s ease-out; }
+}
+@media (min-width: 600px) and (prefers-reduced-motion: no-preference) {
+  .order-sheet[open]:not([data-direction]) { animation-name: order-zoom; }
+}
 @media (prefers-reduced-motion: reduce) {
   .order-flow *, .order-flow *::after, .order-flow *::before {
     animation: none !important;
@@ -223,11 +257,12 @@ html:has(.order-sheet[open]) { overflow: hidden; }
   inset: auto 16px calc(16px + env(safe-area-inset-bottom));
   margin-inline: auto;
   max-width: 462px;
-  animation: order-enter .25s ease-out;
+  animation: order-zoom .32s var(--spring);
 }
 .order-float .order-primary { border-radius: 22px; min-height: 62px; padding-inline: 16px 20px; box-shadow: 0 6px 28px #24140e40; }
 .order-float .order-primary svg { flex-shrink: 0; }
-.order-badge {
+.order-badge { position: relative; }
+.order-badge-content {
   display: grid;
   place-items: center;
   background: var(--tint);
@@ -237,6 +272,31 @@ html:has(.order-sheet[open]) { overflow: hidden; }
   height: 32px;
   border-radius: 12px;
   animation: order-pop .35s ease-out;
+}
+.order-flight { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .order-flight {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--action);
+    color: var(--on-action);
+    box-shadow: 0 3px 12px #0002, 0 0 0 2px var(--surface);
+    opacity: 0;
+    animation: order-glide .42s ease-in-out, order-flight .46s linear;
+  }
+  .order-flight + .order-badge-content { animation-delay: .37s; }
+}
+@keyframes order-glide { from { translate: var(--from-x) 0; } to { translate: 0 0; } }
+@keyframes order-flight {
+  0% { opacity: 0; transform: translateY(var(--from-y)) scale(.5); animation-timing-function: ease-out; }
+  25% { opacity: 1; transform: translateY(calc(var(--from-y) - 32px)) rotate(14deg); animation-timing-function: ease-in; }
+  88% { opacity: 1; transform: translateY(-6px) rotate(-8deg) scale(.86); }
+  100% { opacity: 0; transform: scale(.4); }
 }
 .order-flow:has(.order-float) { padding-bottom: calc(94px + env(safe-area-inset-bottom)); }
 .order-flow:has(.order-float) .order-product { scroll-margin-bottom: 110px; }

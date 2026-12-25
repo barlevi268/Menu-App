@@ -1,0 +1,7 @@
+@media (prefers-reduced-motion: no-preference) {
+  .menu-image-viewer { animation: menu-viewer-fade .16s ease-out; }
+  /* Individual scale keeps pinch zoom on the image's transform independent. */
+  .menu-image-viewer img { animation: menu-viewer-zoom .25s cubic-bezier(.2,.9,.35,1.08); }
+  @keyframes menu-viewer-fade { from { opacity: 0; } }
+  @keyframes menu-viewer-zoom { from { scale: .94; } }
+}

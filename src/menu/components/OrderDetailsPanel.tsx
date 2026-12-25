@@ -31,7 +31,8 @@ export default function OrderDetailsPanel({
   customer, items, totalPrice, dispatchOptions, pickupAddress, onUpdateCustomer,
   onBack, onClose, onSendOrder, isSubmitting, submitError,
 }: OrderDetailsPanelProps) {
-  const [review, setReview] = useState(false);
+  const [step, setStep] = useState<'details' | 'review' | 'edit'>('details');
+  const review = step === 'review';
   const [attempted, setAttempted] = useState(false);
   const selected = dispatchOptions.find(option => option.key === customer.dispatchType);
   const locations = selected?.presetLocations ?? [];
@@ -70,17 +71,18 @@ export default function OrderDetailsPanel({
     const invalid = Object.entries(errors).find(([, value]) => value);
     if (invalid || !selected) {
       setAttempted(true);
-      if (review) setReview(false);
+      if (review) setStep('edit');
       else if (invalid) event.currentTarget.querySelector<HTMLElement>(`[name="${invalid[0]}"]`)?.focus();
       return;
     }
     if (review) onSendOrder();
-    else setReview(true);
+    else setStep('review');
   };
-  const edit = () => setReview(false);
+  const edit = () => setStep('edit');
 
   return (
-    <OrderSheet key={review ? 'review' : 'details'} title={review ? 'Review order' : 'Your details'}
+    <OrderSheet key={step} title={review ? 'Review order' : 'Your details'}
+      direction={step === 'edit' ? 'back' : 'forward'}
       header={<CheckoutSteps step={review ? 3 : 2} />} onClose={onClose}
       onBack={review ? edit : onBack} backLabel={review ? 'Back to details' : 'Back to bag'}
       busy={isSubmitting}
@@ -119,7 +121,7 @@ export default function OrderDetailsPanel({
             </fieldset>
             {selected?.requiresAddress && (
               <>
-                <div>
+                <div className="order-address">
                   {locations.length > 0 ? (
                     <>
                       <label htmlFor="address">Delivery location</label>
@@ -139,7 +141,7 @@ export default function OrderDetailsPanel({
                   )}
                   {feedback('address')}
                 </div>
-                <div>
+                <div className="order-address">
                   <label htmlFor="delivery-notes">Rider instructions <span>(optional)</span></label>
                   <textarea id="delivery-notes" className="order-input" rows={2} value={notes}
                     placeholder="Unit number, gate or meeting point"

@@ -28,7 +28,6 @@
   background: var(--surface);
   font-size: 14px;
   font-weight: 600;
-  transition: background-color .15s, border-color .15s;
 }
 .item-choice-label > svg { flex-shrink: 0; }
 .item-choice-label > svg:last-child { color: var(--muted); }
@@ -47,6 +46,15 @@
 @media (hover: hover) {
   .item-choice:hover input:enabled + span { border-color: var(--muted); }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .item-choice-label { transition: background-color .15s, border-color .15s, transform .2s var(--spring); }
+  .item-choice:active input:enabled + span { transform: scale(.97); }
+  .item-choice input:checked + span > svg:first-child { animation: item-tilt .38s var(--spring); }
+  .item-photo button:has(> img) { overflow: hidden; }
+  .item-photo button > img { animation: item-reveal .45s var(--ease-out); }
+}
+@keyframes item-tilt { from { transform: rotate(-36deg) scale(.8); } }
+@keyframes item-reveal { from { transform: scale(1.055); } }
 .order-flow .customize-item .item-submit {
   flex-wrap: wrap;
   row-gap: 0;

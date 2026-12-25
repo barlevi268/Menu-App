@@ -24,7 +24,7 @@ import ProductCard from './components/ProductCard';
 import ProductLine from './components/ProductLine';
 import ProductDetailOverlay from './components/ProductDetailOverlay';
 import GalleryModal from './components/GalleryModal';
-import OrderFloatingButton from './components/OrderFloatingButton';
+import OrderFloatingButton, { type AddedItem } from './components/OrderFloatingButton';
 import OrderSummaryPanel from './components/OrderSummaryPanel';
 import OrderDetailsPanel, { type DispatchOption } from './components/OrderDetailsPanel';
 import OrderSuccessPanel from './components/OrderSuccessPanel';
@@ -269,7 +269,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
   const [galleryImageViewerVisible, setGalleryImageViewerVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<OrderItem | null>(null);
-  const [justAdded, setJustAdded] = useState<{ name: string } | null>(null);
+  const [justAdded, setJustAdded] = useState<AddedItem | null>(null);
   const [submittedTotal, setSubmittedTotal] = useState(0);
 
   const categoryButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -289,7 +289,11 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
   );
 
   const { state: orderState, actions: orderActions } = useCustomerOrder(companyId);
-  const [orderStage, setOrderStage] = useState<OrderStage>('menu');
+  const [{ orderStage, previousStage }, setOrderStage] = React.useReducer(
+    (state: { orderStage: OrderStage; previousStage: OrderStage }, next: OrderStage) =>
+      ({ orderStage: next, previousStage: state.orderStage }),
+    { orderStage: 'menu', previousStage: 'menu' }
+  );
   const [orderId, setOrderId] = useState<string | null>(null);
   const [paymentLink, setPaymentLink] = useState<string | null>(null);
   const [reservationCustomerId, setReservationCustomerId] = useState<string | null>(null);
@@ -415,7 +419,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
   const scrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   const scrollToCategoryHeader = (id: string) => {
     if (id === 'all') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: scrollBehavior });
       return;
     }
     const el = categoryHeaderRefs.current[id];
@@ -1524,13 +1528,13 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
     setSelectedVariant(firstVariant || null);
   };
 
-  const handleAddToOrder = (draft: OrderItemDraft) => {
+  const handleAddToOrder = (draft: OrderItemDraft, origin?: DOMRect) => {
     orderActions.addItem(draft);
-    if (!draft.id) setJustAdded({ name: draft.name });
+    if (!draft.id) setJustAdded({ name: draft.name, origin });
   };
 
   const getCategoryTabClasses = (isActive: boolean) => {
-    const base = 'shrink-0 whitespace-nowrap transition-colors';
+    const base = 'shrink-0 whitespace-nowrap motion-safe:transition-colors';
     if (paperView) return `${base} px-2 py-1 border-b-2 text-gray-700 dark:text-gray-200 ${isActive ? 'menu-accent-border font-bold' : 'border-transparent'}`;
     return `${base} px-4 py-2 rounded-full ${isActive ? 'menu-selected' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200'}`;
   };
@@ -1576,7 +1580,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
         <div className="fixed inset-0 bg-white dark:bg-gray-800 z-50 flex items-center justify-center">
           <div className="text-center">
             <div
-              className="w-16 h-16 border-4 border-t-transparent rounded-full animate-spin mb-4"
+              className="w-16 h-16 border-4 border-t-transparent rounded-full motion-safe:animate-spin mb-4"
               style={{ borderColor: color, borderTopColor: 'transparent' }}
             ></div>
           </div>
@@ -1586,7 +1590,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
       {!customerOrdersMode && resolvedSelectedProductImage && imageViewerVisible && (
         <ImageViewer
           src={resolvedSelectedProductImage}
-          visible={imageViewerVisible}
+          label={`Photo of ${selectedProduct?.name || 'item'}`}
           onClose={() => setImageViewerVisible(false)}
         />
       )}
@@ -1639,7 +1643,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
                       setSelectedCategory(firstCategory);
                       setSelectedGalleryId(null);
                       categoryButtonRefs.current[firstCategory]?.scrollIntoView({
-                        behavior: 'smooth',
+                        behavior: scrollBehavior,
                         inline: 'center',
                         block: 'nearest',
                       });
@@ -1668,7 +1672,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
                 onClick={() => {
                   setSelectedCategory(category.id);
                   categoryButtonRefs.current[category.id]?.scrollIntoView({
-                    behavior: 'smooth',
+                    behavior: scrollBehavior,
                     inline: 'center',
                     block: 'nearest',
                   });
@@ -1703,7 +1707,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
               const categoryProducts = products.filter((p) => p.category === category.id);
               if (categoryProducts.length === 0) return null;
               return (
-                <div key={category.id} className="mt-6">
+                <div key={category.id} className="menu-catalog-section mt-6">
                   <h2
                     ref={(el) => (categoryHeaderRefs.current[category.id] = el)}
                     className={`${
@@ -1819,7 +1823,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
       {selectedGallery && resolvedGalleryImage && galleryImageViewerVisible && (
         <ImageViewer
           src={resolvedGalleryImage}
-          visible={galleryImageViewerVisible}
+          label={`${selectedGallery.name}, photo ${activeGalleryIndex + 1}`}
           onClose={() => setGalleryImageViewerVisible(false)}
         />
       )}
@@ -1850,6 +1854,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
         <>
           {orderStage === 'summary' && (
             <OrderSummaryPanel
+              returning={previousStage === 'details'}
               items={orderState.items}
               totalPrice={orderTotal}
               issues={bagIssues}

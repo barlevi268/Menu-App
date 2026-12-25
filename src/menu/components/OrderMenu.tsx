@@ -21,7 +21,7 @@ type Props = {
   showPriceRange: boolean;
   menuError: boolean;
   items: OrderItem[];
-  onAdd?: (draft: OrderItemDraft) => void;
+  onAdd?: (draft: OrderItemDraft, origin: DOMRect) => void;
   onSelect: (product: MenuItem) => void;
   onGallery: (group: CategoryGroup) => void;
   onCategory: (id: string) => void;
@@ -90,9 +90,10 @@ export default function OrderMenu({
     const expanded = expandOptions && Boolean(product.options?.length);
     const price = buildDisplayPrice(product, { showPriceRange });
     const soldOut = product.outofstock;
-    const add = () => {
+    const add = (button: HTMLButtonElement) => {
       if (!onAdd || customizable) return onSelect(product);
-      onAdd({ productId: id, name, image: product.image, unitPrice: getRowBasePrice(product), quantity: 1 });
+      onAdd({ productId: id, name, image: product.image, unitPrice: getRowBasePrice(product), quantity: 1 },
+        button.getBoundingClientRect());
     };
 
     return (
@@ -101,7 +102,7 @@ export default function OrderMenu({
           {photo && <img alt="" src={photo} loading="lazy" onError={e => { e.currentTarget.hidden = true; }} />}
           <span className="flex-1 min-w-0">
             <span className="order-product-title">{name}</span>
-            {count > 0 && <span className="order-in-bag">{count} in bag</span>}
+            {count > 0 && <span className="order-in-bag" key={count}>{count} in bag</span>}
             {product.description && <span className="block text-sm mt-1 order-muted">{product.description}</span>}
             {expanded && product.options?.map((opt, index) => (
               <span className="flex gap-2 justify-between mt-1 text-sm order-muted" key={index}>
@@ -116,7 +117,7 @@ export default function OrderMenu({
         </button>
         {!soldOut && onAdd && (
           <button type="button" className="order-quick"
-            aria-label={customizable ? `Customize ${name}` : `Add ${name} to bag`} onClick={add}>
+            aria-label={customizable ? `Customize ${name}` : `Add ${name} to bag`} onClick={e => add(e.currentTarget)}>
             {customizable ? <SlidersHorizontal size={18} /> : <Plus size={20} strokeWidth={2.4} />}
           </button>
         )}

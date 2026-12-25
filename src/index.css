@@ -126,6 +126,19 @@
   overflow-wrap: anywhere;
 }
 .menu-brand-logo { width: auto; height: auto; max-width: min(100%, 240px); max-height: 100px; margin: auto; object-fit: contain; }
+@media (prefers-reduced-motion: no-preference) {
+  .menu-brand-content { animation: menu-welcome .4s cubic-bezier(.18,.9,.33,1.15); }
+  /* Limit the stagger to the first few items, even on long menus. */
+  :is(.menu-catalog-section:first-child, .order-menu section:first-child .order-grid) > div:nth-of-type(-n+6) {
+    animation: menu-arrive .28s cubic-bezier(.2,.8,.25,1) backwards;
+  }
+  :is(.menu-catalog-section:first-child, .order-menu section:first-child .order-grid) > div:nth-of-type(2) { animation-delay: 30ms; }
+  :is(.menu-catalog-section:first-child, .order-menu section:first-child .order-grid) > div:nth-of-type(3) { animation-delay: 60ms; }
+  :is(.menu-catalog-section:first-child, .order-menu section:first-child .order-grid) > div:nth-of-type(4) { animation-delay: 90ms; }
+  :is(.menu-catalog-section:first-child, .order-menu section:first-child .order-grid) > div:nth-of-type(n+5) { animation-delay: 120ms; }
+}
+@keyframes menu-welcome { from { opacity: .3; transform: translateY(9px) scale(.96); } }
+@keyframes menu-arrive { from { opacity: .25; translate: 0 12px; } }
 .menu-selected { background-color: var(--brand-color); color: var(--brand-foreground); }
 .menu-accent-border { border-color: var(--brand-color); }
 

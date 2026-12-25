@@ -1,18 +1,30 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, Check, Clock } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, Clock, ShoppingBag } from 'lucide-react';
 import { formatPrice } from '../utils/pricing';
 import { formatStatus } from '../utils/orderStatus';
+
+export type AddedItem = { name: string; origin?: DOMRect };
 
 type Props = {
   totalItems: number;
   totalPrice: number;
   onClick: () => void;
   statusLabel?: string | null;
-  added?: { name: string } | null;
+  added?: AddedItem | null;
 };
 
 export default function OrderFloatingButton({ totalItems, totalPrice, onClick, statusLabel, added }: Props) {
   const [feedback, setFeedback] = useState(added);
+  const badge = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const origin = added?.origin;
+    const target = badge.current;
+    if (!origin || !target || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // Anchor the flight to the badge so it lands in the right place at any width.
+    const end = target.getBoundingClientRect();
+    target.style.setProperty('--from-x', `${origin.left + (origin.width - end.width) / 2 - end.left}px`);
+    target.style.setProperty('--from-y', `${origin.top + (origin.height - end.height) / 2 - end.top}px`);
+  }, [added]);
   useEffect(() => {
     setFeedback(added);
     if (!added) return;
@@ -33,9 +45,14 @@ export default function OrderFloatingButton({ totalItems, totalPrice, onClick, s
           <><Clock size={20} /> Track order <span className="ml-auto text-sm">{formatStatus(statusLabel)}</span></>
         ) : (
           <>
-            <span className="order-badge" key={totalItems}>{feedback ? <Check size={19} /> : totalItems}</span>
-            <span className="truncate">{feedback ? 'Added to bag!' : 'View bag'}</span>
-            <span className="ml-auto tabular-nums">{formatPrice(totalPrice)}</span>
+            <span className="order-badge" ref={badge} key={totalItems}>
+              {added?.origin && <span className="order-flight" aria-hidden><ShoppingBag size={19} /></span>}
+              <span className="order-badge-content">{feedback ? <Check size={19} /> : totalItems}</span>
+            </span>
+            <span className="truncate order-bag-label" key={feedback ? 'added' : 'view'}>
+              {feedback ? 'Added to bag!' : 'View bag'}
+            </span>
+            <span className="ml-auto tabular-nums order-value" key={`price-${totalPrice}`}>{formatPrice(totalPrice)}</span>
           </>
         )}
         <ArrowRight size={20} />

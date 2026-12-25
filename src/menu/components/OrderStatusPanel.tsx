@@ -85,7 +85,9 @@ const OrderStatusPanel = ({
       }
     >
       <div className="flex items-center gap-3 rounded-2xl bg-[var(--tint)] p-4" role="status">
-        <Icon aria-hidden size={30} className="shrink-0" />
+        <Icon key={title} aria-hidden size={30}
+          className={status && Icon !== AlertCircle ? 'shrink-0 motion-safe:animate-[order-pop_.36s_ease-out]' : 'shrink-0'}
+        />
         <div>
           <h3 className="text-lg font-bold">{title}</h3>
           {isActiveOrderStatus(status) && !error && (

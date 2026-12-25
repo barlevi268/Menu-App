@@ -29,6 +29,7 @@ export function ItemChoices({ item }: { item: OrderItem }) {
 }
 
 type OrderSummaryPanelProps = {
+  returning: boolean;
   items: OrderItem[];
   totalPrice: number;
   canCheckout: boolean;
@@ -42,7 +43,7 @@ type OrderSummaryPanelProps = {
 };
 
 export default function OrderSummaryPanel({
-  items, totalPrice, canCheckout, issues, onClose, onCheckout, onEdit, onUpdateQuantity, onRemove, onRestore,
+  returning, items, totalPrice, canCheckout, issues, onClose, onCheckout, onEdit, onUpdateQuantity, onRemove, onRestore,
 }: OrderSummaryPanelProps) {
   const [removed, setRemoved] = useState<{ item: OrderItem; index: number } | null>(null);
   const count = items.reduce((sum, item) => sum + item.quantity, 0);
@@ -54,10 +55,11 @@ export default function OrderSummaryPanel({
 
   return (
     <OrderSheet title="Your bag" onClose={onClose} header={<CheckoutSteps step={1} />}
+      direction={returning ? 'back' : undefined}
       footer={
         <>
           {removed && (
-            <div role="status" className="order-undo">
+            <div role="status" className="order-undo" key={removed.item.id}>
               <span className="truncate">{removed.item.name} removed</span>
               <button type="button" className="order-text-action" onClick={() => {
                 onRestore(removed.item, removed.index);
@@ -71,7 +73,9 @@ export default function OrderSummaryPanel({
             <>
               <div className="flex items-center justify-between mb-3">
                 <span>Total <span className="order-muted text-sm">({count} {count === 1 ? 'item' : 'items'})</span></span>
-                <strong aria-live="polite" className="text-xl tabular-nums">{formatPrice(totalPrice)}</strong>
+                <strong aria-live="polite" className="text-xl tabular-nums">
+                  <span className="order-value" key={totalPrice}>{formatPrice(totalPrice)}</span>
+                </strong>
               </div>
               {!canCheckout && <p className="order-muted mb-3 text-sm">Online ordering is currently unavailable.</p>}
               <button type="button" onClick={onCheckout} className="order-primary" disabled={!canCheckout || issues.size > 0}>
