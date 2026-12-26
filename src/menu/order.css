@@ -53,7 +53,7 @@
   font-size: 16px;
   font-weight: 650;
 }
-.order-primary { color: var(--on-action); background: var(--action); border: 1px solid color-mix(in srgb, var(--action) 65%, var(--ink)); }
+.order-primary { color: var(--on-action); background: var(--action); border: 1px solid transparent; }
 .order-icon, .order-secondary {
   color: var(--ink);
   border: 1px solid var(--line);
