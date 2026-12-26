@@ -1,0 +1,221 @@
+/* The edge keeps brand-colored parts visible when the brand color matches the page. */
+.tracker {
+  --edge: color-mix(in srgb, var(--action) 80%, var(--ink));
+  text-align: center;
+}
+.tracker-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  padding: 16px 16px 0;
+  background:
+    radial-gradient(circle at 50% 78%, color-mix(in srgb, var(--brand-color) 26%, var(--surface)), transparent 62%),
+    var(--tint);
+}
+.tracker-stage[data-mood=stopped] { background: var(--surface); border: 1px solid var(--line); }
+/* Room for two lines, so the page stays still while the bag talks. */
+.tracker-speech { display: flex; align-items: flex-end; min-height: 63px; }
+.tracker-bubble {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: fit-content;
+  max-width: min(100%, 330px);
+  min-height: 48px;
+  margin: 0 auto;
+  padding: 11px 16px;
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+  box-shadow: 0 3px 14px #24140e1c;
+}
+.tracker-stage[data-mood=stopped] .tracker-bubble { background: var(--paper); }
+.tracker-bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 3px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+.tracker-word { display: inline-block; }
+.tracker-dots { display: flex; gap: 5px; }
+.tracker-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+
+.tracker-bag {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 330px;
+  margin: 6px auto 0;
+  border-radius: 20px;
+}
+.order-flow .tracker-bag:focus-visible { outline-offset: -4px; }
+.tracker-bag > span:first-child { display: block; transform-origin: 50% 90%; }
+.bag-art { display: block; width: 100%; overflow: visible; }
+.bag-art g, .bag-art path { transform-box: fill-box; transform-origin: center; }
+.bag-art .bag-body, .bag-art .bag-steam path { transform-origin: 50% 100%; }
+.bag-art[data-mood=stopped] { filter: saturate(.45); }
+
+.tracker-snack {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  margin-left: -16px;
+  font-size: 30px;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+.tracker-snack[data-side=left] { --from: -130px; }
+.tracker-snack[data-side=right] { --from: 130px; }
+
+/* Sits in the empty corner beside the bag, which stays the tap target. */
+.tracker-hint {
+  position: absolute;
+  left: 14px;
+  bottom: 40px;
+  width: 62px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  transform: rotate(-7deg);
+  pointer-events: none;
+}
+
+.tracker-confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.tracker-confetti i {
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--action);
+  opacity: 0;
+}
+.tracker-confetti i:nth-child(4n+1) { background: #fbbf24; }
+.tracker-confetti i:nth-child(4n+2) { background: #fb7185; border-radius: 50%; height: 8px; }
+.tracker-confetti i:nth-child(4n+3) { background: #34d399; }
+
+.tracker-trail {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 44px;
+  margin: 18px 4px 0;
+}
+.tracker-trail::before, .tracker-trail::after {
+  content: '';
+  position: absolute;
+  inset: 19px 16px;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--line);
+}
+.tracker-trail::after {
+  background: var(--edge);
+  transform: scaleX(var(--done));
+  transform-origin: left;
+  transition: transform .9s var(--ease-out);
+}
+.tracker-trail li {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--muted);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+.tracker-trail li[data-done] { color: var(--on-action); background: var(--action); box-shadow: inset 0 0 0 2px var(--edge); }
+.tracker-trail li[aria-current] { width: 44px; height: 44px; margin-inline: -6px; box-shadow: 0 0 0 4px var(--paper), 0 0 0 6px var(--edge); }
+
+.tracker-copy { margin-top: 16px; }
+.tracker-copy .order-heading { font-size: 27px; }
+.tracker-copy p { margin: 6px auto 0; max-width: 36ch; text-wrap: balance; }
+
+@media (max-height: 640px) {
+  .tracker-bag { max-width: 230px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tracker-word { animation: tracker-word .3s var(--ease-out) backwards; }
+  .tracker-dots i { animation: tracker-dot 1s ease-in-out infinite; }
+  .tracker-dots i:nth-child(2) { animation-delay: .14s; }
+  .tracker-dots i:nth-child(3) { animation-delay: .28s; }
+  .tracker-arrive { animation: tracker-arrive .55s var(--spring); }
+  .tracker-gulp { animation: tracker-gulp .45s ease-out .34s; }
+  .tracker-snack { animation: tracker-snack .5s ease-in; }
+  .tracker-confetti i { animation: tracker-confetti 1.9s ease-in; }
+  .tracker-trail li[aria-current] { animation: order-pop .4s ease-out; }
+  .tracker-copy .order-heading { animation: order-rise .3s var(--ease-out); }
+
+  .bag-body { animation: bag-breathe 2.6s ease-in-out infinite; }
+  .bag-eyes { animation: bag-blink 4.2s infinite; }
+  .bag-art .bag-wave { transform-origin: 100% 100%; }
+  [data-mood=confirmed] .bag-wave, [data-mood=finish] .bag-wave { animation: bag-wave .7s ease-in-out infinite alternate; }
+  .bag-receipt { animation: bag-print .9s steps(7) backwards; }
+  .bag-stamp { animation: bag-stamp .5s var(--spring) .3s backwards; }
+  [data-mood=kitchen] .bag-pan { animation: bag-pan 1.7s ease-in-out infinite; }
+  .bag-egg { animation: bag-flip 1.7s ease-in-out infinite; }
+  .bag-steam path { animation: bag-steam 1.7s ease-out infinite; }
+  .bag-steam path + path { animation-delay: .6s; }
+  .bag-flame { animation: bag-flame .28s ease-in-out infinite alternate; }
+  .bag-art .bag-bell { transform-origin: 50% 100%; animation: bag-ring 2.4s ease-in-out infinite; }
+  .bag-ding { animation: bag-ding 2.4s ease-out infinite; }
+  [data-mood=travel] .bag-body { animation: bag-ride .36s ease-in-out infinite alternate; }
+  .bag-wheel { animation: bag-spin .6s linear infinite; }
+  .bag-road { animation: bag-road .4s linear infinite; }
+  .bag-skyline { animation: bag-skyline 9s linear infinite; }
+  .bag-hearts path { animation: bag-heart 1.8s ease-in-out infinite; }
+  .bag-hearts path:nth-child(2) { animation-delay: .5s; }
+  .bag-hearts path:nth-child(3) { animation-delay: 1s; }
+  [data-mood=finish] .bag-body { animation: bag-dance .8s ease-in-out infinite alternate; }
+  .bag-art[data-mood=stopped] * { animation: none; }
+}
+
+@keyframes tracker-word { from { opacity: 0; transform: translateY(6px); } }
+@keyframes tracker-dot { 40% { transform: translateY(-6px); } 80% { transform: none; } }
+@keyframes tracker-arrive { from { opacity: 0; transform: translateY(24px) scale(.85); } }
+@keyframes tracker-gulp { 25% { transform: scale(1.1, .88); } 60% { transform: scale(.95, 1.07); } }
+@keyframes tracker-snack {
+  from { opacity: 1; transform: translate(var(--from), 30px) rotate(-120deg); animation-timing-function: ease-out; }
+  50% { opacity: 1; transform: translate(calc(var(--from) * .45), -46px) rotate(0); animation-timing-function: ease-in; }
+  90% { opacity: 1; }
+  to { opacity: 0; transform: translate(0, 12px) rotate(90deg) scale(.4); }
+}
+@keyframes tracker-confetti {
+  from { opacity: 1; transform: translateY(-20px); }
+  70% { opacity: 1; }
+  to { opacity: 0; transform: translate(var(--drift), 290px) rotate(560deg); }
+}
+@keyframes bag-breathe { 50% { transform: scale(1.02, .975); } }
+@keyframes bag-blink { 0%, 93%, 100% { transform: none; } 96% { transform: scaleY(.1); } }
+@keyframes bag-wave { from { transform: rotate(-8deg); } to { transform: rotate(16deg); } }
+@keyframes bag-print { from { transform: translateY(56px); } }
+@keyframes bag-stamp { from { opacity: 0; transform: scale(2.4) rotate(-30deg); } }
+@keyframes bag-pan { 0%, 60%, 100% { transform: none; } 12% { transform: translateY(5px) rotate(5deg); } 24% { transform: translateY(-5px) rotate(-7deg); } }
+@keyframes bag-flip { 0%, 18%, 74%, 100% { transform: none; } 46% { transform: translateY(-64px) rotate(190deg); } 70% { transform: rotate(360deg); } 70.1% { transform: none; } }
+@keyframes bag-steam { from { opacity: 0; transform: translateY(12px); } 50% { opacity: 1; } to { opacity: 0; transform: translateY(-14px); } }
+@keyframes bag-flame { from { transform: scale(.85, .8); } to { transform: scale(1.08, 1.1); } }
+@keyframes bag-ring { 0%, 30%, 100% { transform: none; } 6%, 18% { transform: rotate(-7deg); } 12%, 24% { transform: rotate(7deg); } }
+@keyframes bag-ding { 0%, 45%, 100% { opacity: 0; transform: scale(.8); } 8%, 28% { opacity: 1; transform: scale(1.1); } }
+@keyframes bag-ride { from { transform: translateY(0); } to { transform: translateY(-3px) rotate(-1deg); } }
+@keyframes bag-spin { to { transform: rotate(360deg); } }
+@keyframes bag-road { to { transform: translateX(-40px); } }
+@keyframes bag-skyline { to { transform: translateX(-320px); } }
+@keyframes bag-heart { 0%, 100% { transform: none; } 50% { transform: translateY(-10px) scale(1.15); } }
+@keyframes bag-dance { from { transform: rotate(-4deg); } to { transform: rotate(4deg) translateY(-4px); } }

@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Clock, ShoppingBag } from 'lucide-react';
+import { ArrowRight, Check, ShoppingBag } from 'lucide-react';
 import { formatPrice } from '../utils/pricing';
-import { formatStatus } from '../utils/orderStatus';
 
 export type AddedItem = { name: string; origin?: DOMRect };
 
@@ -39,10 +38,10 @@ export default function OrderFloatingButton({ totalItems, totalPrice, onClick, s
         {feedback && `${feedback.name} added to bag, ${totalItems} ${totalItems === 1 ? 'item' : 'items'}, ${formatPrice(totalPrice)}`}
       </div>
       <button type="button" onClick={onClick} className="order-primary"
-        aria-label={statusLabel ? `Track order, ${formatStatus(statusLabel)}` :
+        aria-label={statusLabel ? `Track order, ${statusLabel}` :
           `View bag, ${totalItems} ${totalItems === 1 ? 'item' : 'items'}, ${formatPrice(totalPrice)}`}>
         {statusLabel ? (
-          <><Clock size={20} /> Track order <span className="ml-auto text-sm">{formatStatus(statusLabel)}</span></>
+          <><ShoppingBag size={20} /> <span className="truncate order-bag-label" key={statusLabel}>{statusLabel}</span> <span className="ml-auto text-sm">Track</span></>
         ) : (
           <>
             <span className="order-badge" ref={badge} key={totalItems}>

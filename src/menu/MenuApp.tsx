@@ -6,7 +6,7 @@ import { getMenuTheme } from './utils/menuTheme';
 import { buildMenuMeta, cleanText, isMenuPreferences, mergeMenuPreferences } from './utils/menuPreferences';
 import OrderMenu from './components/OrderMenu';
 import { getBagIssues, productKey } from './utils/bag';
-import { isActiveOrderStatus } from './utils/orderStatus';
+import { getOrderProgress, isActiveOrderStatus, type OrderTracking } from './utils/orderStatus';
 import './order.css';
 import type {
   CategoryGroup,
@@ -27,11 +27,11 @@ import GalleryModal from './components/GalleryModal';
 import OrderFloatingButton, { type AddedItem } from './components/OrderFloatingButton';
 import OrderSummaryPanel from './components/OrderSummaryPanel';
 import OrderDetailsPanel, { type DispatchOption } from './components/OrderDetailsPanel';
-import OrderSuccessPanel from './components/OrderSuccessPanel';
 import OrderStatusPanel from './components/OrderStatusPanel';
 import { useCustomerOrder } from './hooks/useCustomerOrder';
 import { apiFetch, logger } from '../telemetry';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://api.orda.co';
 const MENU_CACHE_VERSION = 2;
 const MENU_CACHE_PREFIX = 'menu-cache-v2';
 const MENU_IMAGE_CACHE = 'menu-images-v1';
@@ -188,6 +188,39 @@ const getOrderIdFromPath = () => {
   return segments[statusIndex + 1] || null;
 };
 
+const getLinkedOrderId = () => {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('orderId') || params.get('status') || getOrderIdFromPath();
+};
+
+// Links in order texts (/o/:id) carry no company, so ask the order whose branding and menu to show.
+// Undefined while loading, null when the order can't say.
+function useOrderCompany(orderId: string | null) {
+  const [found, setFound] = useState<{ orderId: string; companyId: string | null } | null>(null);
+  useEffect(() => {
+    if (!orderId) return;
+    let active = true;
+    const controller = new AbortController();
+    const finish = (companyId: string | null) => {
+      if (active) setFound({ orderId, companyId });
+      active = false;
+    };
+    const timer = window.setTimeout(() => { finish(null); controller.abort(); }, 6000);
+    apiFetch(`${API_BASE_URL}/public/customer-orders/${encodeURIComponent(orderId)}/status`, {
+      headers: { Accept: 'application/json' }, signal: controller.signal,
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => finish(typeof data?.companyId === 'string' ? data.companyId : null))
+      .catch(() => finish(null));
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [orderId]);
+  return found && found.orderId === orderId ? found.companyId : undefined;
+}
+
 const getReservationCustomerIdFromQuery = () => {
   const params = new URLSearchParams(window.location.search);
   return params.get('reservationCustomerId') || params.get('customerId') || null;
@@ -212,7 +245,18 @@ const getActiveOrderStorageKey = (companyId?: string | null) =>
 
 export default function MenuApp({ customerOrdersMode = false }: MenuAppProps) {
   const location = useLocation();
-  const companyKey = getCompanyIdFromPath() ?? import.meta.env.VITE_COMPANY_ID ?? null;
+  const pathCompany = getCompanyIdFromPath();
+  const linkedOrderId = customerOrdersMode && !pathCompany ? getLinkedOrderId() : null;
+  const linkedCompany = useOrderCompany(linkedOrderId);
+  if (linkedOrderId && linkedCompany === undefined) {
+    return (
+      <div className="flex min-h-screen items-center justify-center" role="status">
+        <span className="h-16 w-16 rounded-full border-4 border-slate-400 border-t-transparent motion-safe:animate-spin" />
+        <span className="sr-only">Finding your order</span>
+      </div>
+    );
+  }
+  const companyKey = pathCompany ?? linkedCompany ?? import.meta.env.VITE_COMPANY_ID ?? null;
   return (
     <MenuExperience
       key={`${customerOrdersMode}:${location.pathname}${location.search}`}
@@ -226,10 +270,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
   customerOrdersMode: boolean;
   requestCompanyId: string | null;
 }) {
-  const baseUrl = useMemo(
-    () => import.meta.env.VITE_API_BASE_URL || 'https://api.orda.co',
-    []
-  );
+  const baseUrl = API_BASE_URL;
   const isDev = useMemo(() => import.meta.env.VITE_IS_DEV === 'true', []);
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -270,7 +311,6 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<OrderItem | null>(null);
   const [justAdded, setJustAdded] = useState<AddedItem | null>(null);
-  const [submittedTotal, setSubmittedTotal] = useState(0);
 
   const categoryButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const categoryHeaderRefs = useRef<Record<string, HTMLHeadingElement | null>>({});
@@ -299,13 +339,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
   const [reservationCustomerId, setReservationCustomerId] = useState<string | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [statusData, setStatusData] = useState<{
-    status: string | null;
-    updatedAt: string | null;
-    paymentStatus: string | null;
-    paymentAmount: number | null;
-    paymentLink: string | null;
-  } | null>(null);
+  const [statusData, setStatusData] = useState<OrderTracking | null>(null);
   const [isStatusLoading, setIsStatusLoading] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -402,8 +436,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
   useEffect(() => {
     if (!customerOrdersMode) return;
     if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const linkedOrderId = params.get('orderId') || params.get('status') || getOrderIdFromPath();
+    const linkedOrderId = getLinkedOrderId();
     const linkedCustomerId = getReservationCustomerIdFromQuery();
     if (linkedOrderId) {
       setOrderId(linkedOrderId);
@@ -906,7 +939,6 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
       const submitData = await submitRes.json().catch(() => null);
       const resolvedOrderId = submitData?.id ?? draftId;
       const paymentUrl = submitData?.payment?.paymentLink ?? submitData?.payment?.payment_link ?? submitData?.paymentLink ?? null;
-      setSubmittedTotal(totalAmount);
       orderActions.clearItems();
       orderActions.updateCustomer({
         notes: '',
@@ -915,9 +947,11 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
       setOrderId(resolvedOrderId);
       setPaymentLink(paymentUrl);
       setStoredActiveOrderId(resolvedOrderId);
+      setStatusError(null);
       setStatusData({
         status: submitData?.status ?? 'received',
-        updatedAt: submitData?.updatedAt ?? new Date().toISOString(),
+        orderNumber: submitData?.orderNumber ?? null,
+        dispatchType: submitData?.dispatchType ?? dispatchType ?? null,
         paymentStatus: submitData?.payment?.status ?? null,
         paymentAmount:
           typeof submitData?.payment?.amount === 'number' ? submitData.payment.amount : totalAmount,
@@ -957,7 +991,6 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
     async (targetId: string) => {
       if (statusRequestRef.current) return null;
       statusRequestRef.current = true;
-      setStatusError(null);
       setIsStatusLoading(true);
       try {
         const res = await apiFetch(`${baseUrl}/public/customer-orders/${targetId}/status`, {
@@ -967,6 +1000,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
           throw new Error(await getResponseError(res));
         }
         const data = await res.json();
+        setStatusError(null);
         const paymentFromStatus = data?.payment ?? null;
         const paymentUrl =
           paymentFromStatus?.paymentLink ??
@@ -976,10 +1010,12 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
 
         setStatusData(prev => ({
           status: data?.status ?? prev?.status ?? null,
-          updatedAt: data?.updatedAt ?? prev?.updatedAt ?? null,
+          orderNumber: data?.orderNumber ?? prev?.orderNumber ?? null,
+          dispatchType: data?.dispatchType ?? prev?.dispatchType ?? null,
+          progressMessage: typeof data?.progressMessage === 'string' ? data.progressMessage : null,
           paymentStatus: paymentFromStatus?.status ?? prev?.paymentStatus ?? null,
           paymentAmount: typeof paymentFromStatus?.amount === 'number'
-            ? paymentFromStatus.amount : prev?.paymentAmount ?? null,
+            ? paymentFromStatus.amount : prev?.paymentAmount ?? data?.totalAmount ?? null,
           paymentLink: paymentUrl ?? prev?.paymentLink ?? null,
         }));
 
@@ -1846,7 +1882,7 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
             setOrderStage(hasOngoingOrder ? 'status' : 'summary');
           }}
           added={justAdded}
-          statusLabel={hasOngoingOrder ? ongoingStatus : null}
+          statusLabel={hasOngoingOrder ? getOrderProgress(ongoingStatus, statusData?.dispatchType).title : null}
         />
       )}
 
@@ -1887,35 +1923,22 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
               submitError={submitError}
             />
           )}
-          <OrderSuccessPanel
-            isOpen={orderStage === 'success'}
-            orderId={orderId}
-            totalPrice={statusData?.paymentAmount ?? submittedTotal}
-            customerName={orderState.customer.name}
-            status={ongoingStatus}
-            paymentStatus={statusData?.paymentStatus ?? null}
-            paymentLink={paymentLink}
-            statusLink={statusLink}
-            onPay={handleOpenPayment}
-            onViewStatus={() => setOrderStage('status')}
-            onBackToMenu={() => setOrderStage('menu')}
-          />
-          <OrderStatusPanel
-            isOpen={orderStage === 'status'}
-            orderId={orderId}
-            status={statusData?.status ?? null}
-            updatedAt={statusData?.updatedAt ?? null}
-            paymentStatus={statusData?.paymentStatus ?? null}
-            paymentAmount={statusData?.paymentAmount ?? null}
-            isLoading={isStatusLoading}
-            error={statusError}
-            paymentLink={paymentLink}
-            onPay={handleOpenPayment}
-            onClose={() => setOrderStage('menu')}
-            onRefresh={() => {
-              if (orderId) void fetchOrderStatus(orderId);
-            }}
-          />
+          {(orderStage === 'success' || orderStage === 'status') && (
+            <OrderStatusPanel
+              order={statusData}
+              placedBy={orderStage === 'success' ? orderState.customer.name : null}
+              isLoading={isStatusLoading}
+              failed={Boolean(statusError)}
+              paymentLink={paymentLink}
+              statusLink={statusLink}
+              phone={contactPhone}
+              onPay={handleOpenPayment}
+              onClose={() => setOrderStage('menu')}
+              onRefresh={() => {
+                if (orderId) void fetchOrderStatus(orderId);
+              }}
+            />
+          )}
         </>
       )}
 
