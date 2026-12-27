@@ -61,6 +61,25 @@
 }
 .order-flow .tracker-bag:focus-visible { outline-offset: -4px; }
 .tracker-bag > span:first-child { display: block; transform-origin: 50% 90%; }
+.tracker-bag[data-three] {
+  width: calc(100% + 32px);
+  max-width: none;
+  height: clamp(210px, 34vh, 330px);
+  height: clamp(210px, 34dvh, 330px);
+  margin: -12px -16px 0;
+  border-radius: 24px;
+  cursor: grab;
+}
+.tracker-bag[data-three]:active { cursor: grabbing; }
+.tracker-bag[data-three]:disabled { cursor: default; }
+/* Sideways drags turn the scene, vertical ones still scroll the sheet. */
+.order-flow .tracker-bag[data-three] { touch-action: pan-y; }
+.tracker-bag .tracker-scene { position: relative; height: 100%; }
+.tracker-canvas, .tracker-canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tracker-canvas { opacity: 0; }
+.tracker-flat { position: absolute; inset: auto 0 0; margin: 0 auto; max-width: 300px; }
+.tracker-scene[data-ready] .tracker-canvas { opacity: 1; }
+.tracker-scene[data-ready] .tracker-flat { visibility: hidden; opacity: 0; }
 .bag-art { display: block; width: 100%; overflow: visible; }
 .bag-art g, .bag-art path { transform-box: fill-box; transform-origin: center; }
 .bag-art .bag-body, .bag-art .bag-steam path { transform-origin: 50% 100%; }
@@ -91,6 +110,18 @@
   line-height: 1.25;
   transform: rotate(-7deg);
   pointer-events: none;
+}
+
+.tracker-hint[data-three] {
+  left: auto;
+  right: 12px;
+  bottom: 12px;
+  width: auto;
+  padding: 5px 11px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--ink);
+  transform: none;
 }
 
 .tracker-confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -148,10 +179,12 @@
 .tracker-copy p { margin: 6px auto 0; max-width: 36ch; text-wrap: balance; }
 
 @media (max-height: 640px) {
-  .tracker-bag { max-width: 230px; }
+  .tracker-bag:not([data-three]) { max-width: 230px; }
+  .tracker-flat { max-width: 230px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .tracker-canvas { transition: opacity .3s; }
   .tracker-word { animation: tracker-word .3s var(--ease-out) backwards; }
   .tracker-dots i { animation: tracker-dot 1s ease-in-out infinite; }
   .tracker-dots i:nth-child(2) { animation-delay: .14s; }

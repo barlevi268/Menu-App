@@ -14,6 +14,8 @@ type OrderStatusPanelProps = {
   paymentLink: string | null;
   statusLink: string | null;
   phone: string;
+  brand: string;
+  dark: boolean;
   onPay: () => void;
   onClose: () => void;
   onRefresh: () => void;
@@ -55,7 +57,7 @@ const CopyStatusLink = ({ link }: { link: string }) => {
 };
 
 export default function OrderStatusPanel({
-  order, placedBy, isLoading, failed, paymentLink, statusLink, phone, onPay, onClose, onRefresh,
+  order, placedBy, isLoading, failed, paymentLink, statusLink, phone, brand, dark, onPay, onClose, onRefresh,
 }: OrderStatusPanelProps) {
   const status = order?.status ?? null;
   const payment = getPaymentState(status, order?.paymentStatus, paymentLink);
@@ -89,6 +91,8 @@ export default function OrderStatusPanel({
         message={order?.progressMessage}
         failed={failed}
         justPlaced={justPlaced}
+        brand={brand}
+        dark={dark}
       />
 
       {isStoppedOrder(status) && dialNumber && (

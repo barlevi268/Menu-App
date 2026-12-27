@@ -28,6 +28,7 @@ import OrderFloatingButton, { type AddedItem } from './components/OrderFloatingB
 import OrderSummaryPanel from './components/OrderSummaryPanel';
 import OrderDetailsPanel, { type DispatchOption } from './components/OrderDetailsPanel';
 import OrderStatusPanel from './components/OrderStatusPanel';
+import { preloadBagStage } from './components/BagStage';
 import { useCustomerOrder } from './hooks/useCustomerOrder';
 import { apiFetch, logger } from '../telemetry';
 
@@ -447,6 +448,11 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
       setReservationCustomerId(linkedCustomerId);
     }
   }, [customerOrdersMode, setStoredActiveOrderId]);
+
+  // Checking out: the tracker comes next.
+  useEffect(() => {
+    if (orderStage === 'details') preloadBagStage();
+  }, [orderStage]);
 
   const STICKY_OFFSET = customerOrdersMode ? 118 : 130;
   const scrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -1932,6 +1938,8 @@ function MenuExperience({ customerOrdersMode, requestCompanyId }: {
               paymentLink={paymentLink}
               statusLink={statusLink}
               phone={contactPhone}
+              brand={color}
+              dark={darkMode}
               onPay={handleOpenPayment}
               onClose={() => setOrderStage('menu')}
               onRefresh={() => {

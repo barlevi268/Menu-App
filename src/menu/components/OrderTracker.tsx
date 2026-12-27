@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Bike, ChefHat, ClipboardList, Heart, ShoppingBag, ThumbsUp } from 'lucide-react';
 import { getOrderProgress, isStoppedOrder, type OrderScene } from '../utils/orderStatus';
+import BagStage, { canUse3D } from './BagStage';
 import './OrderTracker.css';
 
 type Props = {
@@ -11,6 +12,8 @@ type Props = {
   failed: boolean;
   /** Celebrate on arrival, right after the order was placed. */
   justPlaced: boolean;
+  brand: string;
+  dark: boolean;
 };
 
 type Mood = OrderScene | 'waiting' | 'stopped';
@@ -186,7 +189,7 @@ function Bag({ mood }: { mood: Mood }) {
   );
 }
 
-export default function OrderTracker({ status, dispatchType, message, failed, justPlaced }: Props) {
+export default function OrderTracker({ status, dispatchType, message, failed, justPlaced, brand, dark }: Props) {
   const progress = getOrderProgress(status, dispatchType);
   const { scene, step, steps } = progress;
   const stopped = isStoppedOrder(status);
@@ -205,13 +208,20 @@ export default function OrderTracker({ status, dispatchType, message, failed, ju
     if (previous === null ? justPlaced || scene === 'finish' : step > previous) setParty(count => count + 1);
   }, [step, scene, justPlaced]);
 
+  // The drawing stays as the stand-in wherever 3D cannot run.
+  const [three, setThree] = useState(canUse3D);
+  // What already played in 3D, so the drawing does not repeat it when it takes over.
+  const [played, setPlayed] = useState({ party: 0, fed: 0 });
+  const threeNow = useRef(three);
+  threeNow.current = three;
   const [fed, setFed] = useState(0);
   const [snackLine, setSnackLine] = useState<string | null>(null);
   useEffect(() => {
     if (!fed) return;
-    setSnackLine(snackLines[(fed - 1) % snackLines.length]);
-    const timer = window.setTimeout(() => setSnackLine(null), 2200);
-    return () => window.clearTimeout(timer);
+    // In 3D the snack takes a moment to land.
+    const bite = window.setTimeout(() => setSnackLine(snackLines[(fed - 1) % snackLines.length]), threeNow.current ? 680 : 0);
+    const timer = window.setTimeout(() => setSnackLine(null), threeNow.current ? 2900 : 2200);
+    return () => { window.clearTimeout(bite); window.clearTimeout(timer); };
   }, [fed]);
   // A new stage or note matters more than the snack chatter.
   useEffect(() => setSnackLine(null), [mood, message]);
@@ -239,17 +249,26 @@ export default function OrderTracker({ status, dispatchType, message, failed, ju
             </p>
           )}
         </div></div>
-        <button type="button" className="tracker-bag" disabled={!playful} aria-label="Feed the bag a snack"
+        <button type="button" className="tracker-bag" data-three={three || undefined} disabled={!playful} aria-label="Feed the bag a snack"
           onClick={() => setFed(count => count + 1)}>
-          <span key={`${mood}-${fed}`} className={fed ? 'tracker-gulp' : 'tracker-arrive'}><Bag mood={mood} /></span>
-          {fed > 0 && (
+          {three ? (
+            <BagStage mood={mood} brand={brand} dark={dark} fed={fed} party={party} onFail={shown => {
+              if (shown) setPlayed({ party, fed });
+              setThree(false);
+            }}>
+              <Bag mood={mood} />
+            </BagStage>
+          ) : (
+            <span key={`${mood}-${fed}`} className={fed > played.fed ? 'tracker-gulp' : 'tracker-arrive'}><Bag mood={mood} /></span>
+          )}
+          {!three && fed > played.fed && (
             <span key={fed} className="tracker-snack" data-side={fed % 2 ? 'left' : 'right'} aria-hidden>
               {snacks[(fed - 1) % snacks.length]}
             </span>
           )}
         </button>
-        {playful && !fed && <span className="tracker-hint" aria-hidden>Tap me, I’m hungry</span>}
-        {party > 0 && !stopped && (
+        {playful && !fed && <span className="tracker-hint" aria-hidden data-three={three || undefined}>{three ? 'Tap to feed me' : 'Tap me, I’m hungry'}</span>}
+        {!three && party > played.party && !stopped && (
           <div key={party} className="tracker-confetti" aria-hidden>
             {Array.from({ length: 22 }, (_, index) => (
               <i key={index} style={{
