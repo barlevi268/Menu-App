@@ -62,6 +62,7 @@ import {
   largestTable,
   normalizeLayout,
   openTimes,
+  picturesAhead,
   pluralize,
   tablesOf,
   toLocalISODate,
@@ -85,6 +86,7 @@ import {
   unfinishedBooking,
   useReserveBrand,
 } from "./customer/useReserveBrand";
+import { warmPictures } from "./customer/warmPictures";
 
 type Config = { areas: Area[]; floorplan: FloorplanLayout };
 type AreaTimes = { key: string; slots: ReservationSlot[]; error: string };
@@ -351,6 +353,16 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
     loadSettings();
     return () => controller.abort();
   }, [baseUrl, companyKey, loadTry]);
+
+  // Pictures load while the guest is busy with the steps before them: the opening screen's own
+  // first, then the rest in the order the guest will meet them.
+  const pictures = useMemo(
+    () => [brand.cover, brand.logo, ...picturesAhead(areas, floorplan, selectedArea)],
+    [brand.cover, brand.logo, areas, floorplan, selectedArea]
+  );
+  useEffect(() => {
+    if (ready) warmPictures(pictures);
+  }, [ready, pictures]);
 
   useEffect(() => {
     if (onlyArea && areaId !== onlyArea.id) setAreaId(onlyArea.id);

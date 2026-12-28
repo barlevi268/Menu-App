@@ -373,6 +373,24 @@ export const normalizeLayout = (
 
 export const tablesOf = (area: Area) => area.items.filter((item) => item.kind === "table");
 
+/**
+ * The pictures the steps ahead will show, soonest first: what is inside the area the guest
+ * picked, then the floor plan and each area's photo, then what is inside the other areas.
+ */
+export const picturesAhead = (areas: Area[], floorplan: FloorplanLayout, picked: Area | null) => {
+  // A map draws its picture objects at once. A table shows its picture when it is tapped.
+  const inside = (area: Area) =>
+    [...area.items.filter((item) => item.kind !== "table" && item.shape === "image"), ...tablesOf(area)].map(
+      (item) => item.picture
+    );
+  return [
+    ...(picked ? inside(picked) : []),
+    areas.length > 1 ? floorplan.background : null,
+    ...areas.map((area) => area.photoUrl),
+    ...areas.filter((area) => area !== picked).flatMap(inside),
+  ];
+};
+
 // Areas without tables on the map are booked by area and time slot only.
 export const hasTables = (area: Area) => area.items.some((item) => item.kind === "table");
 

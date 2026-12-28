@@ -391,7 +391,7 @@ function AreaPhoto({ area, order }: { area: Area; order: number }) {
   return (
     <span className="reserve-area-photo">
       {area.photoUrl && !failed ? (
-        <img src={area.photoUrl} alt="" loading="lazy" onError={() => setFailed(true)} />
+        <img src={area.photoUrl} alt="" onError={() => setFailed(true)} />
       ) : (
         <Icon size={36} strokeWidth={1.7} aria-hidden />
       )}
