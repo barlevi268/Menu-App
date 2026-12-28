@@ -68,7 +68,20 @@ const STEPS = [
 
 const SHOW_PROGRESS = false;
 
+const BOOKING_WINDOW_DAYS = 60;
+const DEFAULT_MAX_PARTY_SIZE = 20;
+
 type Step = (typeof STEPS)[number];
+
+// The footer button is named after the step it leads to.
+const NEXT_STEP_LABELS: Partial<Record<Step, string>> = {
+  time: "Pick a time",
+  area: "Choose area",
+  table: "Pick table",
+  tableDetails: "See table details",
+  guest: "Continue",
+  payment: "Go to payment",
+};
 type Kind = "table" | "object";
 type Shape =
   | "square"
@@ -99,6 +112,8 @@ type Area = {
   id: string;
   name: string;
   items: TableItem[];
+  photoUrl?: string | null;
+  seats?: number | null;
 };
 
 type FloorplanItem = GridRect & {
@@ -124,6 +139,7 @@ type ReservationPreferences = {
   openingHour?: number | null;
   closingHour?: number | null;
   maxPartySize?: number | null;
+  preConfirmationNotes?: string | null;
 };
 
 type ReservationCompany = {
@@ -135,6 +151,12 @@ type ReservationCompany = {
 type PreferencesResponse = {
   company?: ReservationCompany | null;
   preferences?: ReservationPreferences | null;
+  areas?: Array<{
+    id: string;
+    name: string;
+    slots?: number | null;
+    photoUrl?: string | null;
+  }> | null;
 };
 
 type LayoutResponse = {
@@ -235,6 +257,13 @@ const getRouteContext = (): RouteContext => {
     };
   }
 
+  if (segments[0] === "reservations") {
+    return {
+      confirmationSlotId: null,
+      companyIdOrSlug: paramCompanyId || segments[1] || "",
+    };
+  }
+
   if (segments[0] === "table-reservation" || segments[0] === "reserve-table") {
     return {
       confirmationSlotId: null,
@@ -265,6 +294,22 @@ const getResponseError = async (res: Response) => {
 const parseListResponse = async (res: Response) => {
   const data = await res.json();
   return Array.isArray(data) ? data : data?.data ?? data?.documents ?? [];
+};
+
+const fetchVacantSlots = async (
+  baseUrl: string,
+  query: { companyId: string; areaId: string; date: string; tableId?: string },
+  signal?: AbortSignal
+): Promise<ReservationSlot[]> => {
+  const url = new URL(`${baseUrl}/reservations/slots/vacant`);
+  url.searchParams.set("companyId", query.companyId);
+  url.searchParams.set("areaId", query.areaId);
+  if (query.tableId) url.searchParams.set("tableId", query.tableId);
+  url.searchParams.set("from", query.date);
+  url.searchParams.set("to", query.date);
+  const res = await apiFetch(url.toString(), { headers: { Accept: "application/json" }, signal });
+  if (!res.ok) throw new Error(await getResponseError(res));
+  return parseListResponse(res);
 };
 
 const buildTimeSlots = (preferences: ReservationPreferences | null) => {
@@ -309,15 +354,20 @@ const normalizeItems = (items: Array<Partial<TableItem>> = []) =>
     description: item.description ?? "",
   })) as TableItem[];
 
-const normalizeLayout = (layout: LayoutResponse) => ({
-  areas:
-    Array.isArray(layout.areas) && layout.areas.length
-      ? layout.areas.map((area) => ({
-          id: area.id,
-          name: area.name,
-          items: normalizeItems(area.items ?? []),
-        }))
-      : [{ id: "area-default", name: "Area 1", items: [] }],
+const normalizeLayout = (
+  layout: LayoutResponse,
+  publishedAreas: PreferencesResponse["areas"]
+) => ({
+  areas: (layout.areas ?? []).map((area): Area => {
+    const published = publishedAreas?.find((entry) => entry.id === area.id);
+    return {
+      id: area.id,
+      name: area.name,
+      items: normalizeItems(area.items ?? []),
+      photoUrl: published?.photoUrl ?? null,
+      seats: published?.slots ?? null,
+    };
+  }),
   floorplan: {
     background: layout.floorplan?.backgroundImageUrl ?? layout.floorplan?.background ?? null,
     orientation: layout.floorplan?.orientation ?? "horizontal",
@@ -326,7 +376,7 @@ const normalizeLayout = (layout: LayoutResponse) => ({
 });
 
 const readConfig = () => {
-  let areas: Area[] = [{ id: "area-default", name: "Area 1", items: [] }];
+  let areas: Area[] = [];
   let floorplan: FloorplanLayout = {
     background: null,
     orientation: "horizontal",
@@ -361,6 +411,9 @@ const readConfig = () => {
 
   return { areas, floorplan };
 };
+
+// Areas without tables on the map are booked by area and time slot only.
+const hasTables = (area: Area) => area.items.some((item) => item.kind === "table");
 
 const layerFor = (item: TableItem) =>
   item.kind === "table" ? "table" : item.shape === "label" ? "label" : "shape";
@@ -455,10 +508,28 @@ function ReservationBookingFlow({
   const [selectedSlot, setSelectedSlot] = useState<ReservationSlot | null>(null);
   const [slotLoadingTableId, setSlotLoadingTableId] = useState<string | null>(null);
   const [slotError, setSlotError] = useState("");
+  const [areaSlots, setAreaSlots] = useState<ReservationSlot[]>([]);
+  const [areaSlotsLoading, setAreaSlotsLoading] = useState(false);
+  const [areaSlotsError, setAreaSlotsError] = useState("");
   const [submittedPayment, setSubmittedPayment] = useState<ReservationPayment | null>(null);
   const [submittedSlotId, setSubmittedSlotId] = useState<string | null>(null);
 
   const { areas, floorplan } = config;
+  const selectedArea = areas.find((area) => area.id === areaId) ?? null;
+  const slotOnly = Boolean(selectedArea && !hasTables(selectedArea));
+  // Slot-only areas each publish their own times, so the area has to be picked before the time.
+  const areaFirst = areas.length
+    ? areas.some((area) => !hasTables(area))
+    : !layoutLoading;
+  const steps: readonly Step[] = !areaFirst
+    ? STEPS
+    : slotOnly
+      ? ["date", "area", "time", "guest", "payment", "success"]
+      : ["date", "area", "time", "table", "tableDetails", "guest", "payment", "success"];
+
+  useEffect(() => {
+    document.title = company?.name ? `${company.name} Reservations` : "Reservations";
+  }, [company?.name]);
 
   useEffect(() => {
     if (!companyIdOrSlug) {
@@ -495,7 +566,7 @@ function ReservationBookingFlow({
         setCompany(preferencesData.company ?? null);
         setPreferences(preferencesData.preferences ?? null);
         setResolvedCompanyId(layoutData.companyId || preferencesData.company?.id || companyIdOrSlug);
-        setConfig(normalizeLayout(layoutData));
+        setConfig(normalizeLayout(layoutData, preferencesData.areas));
       } catch (error) {
         if (controller.signal.aborted || ignore) return;
         setApiError(error instanceof Error ? error.message : "Failed to load reservation layout.");
@@ -517,19 +588,52 @@ function ReservationBookingFlow({
     setSlotError("");
   }, [date, time, areaId]);
 
+  // Reloaded each time the step opens, so a slot taken in the meantime is no longer offered.
+  const loadsAreaSlots = step === "time" && slotOnly && Boolean(resolvedCompanyId);
+  useEffect(() => {
+    if (!loadsAreaSlots) return;
+
+    const controller = new AbortController();
+    async function loadAreaSlots() {
+      setAreaSlots([]);
+      setAreaSlotsError("");
+      setAreaSlotsLoading(true);
+      try {
+        const slots = await fetchVacantSlots(
+          baseUrl,
+          { companyId: resolvedCompanyId, areaId, date },
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+        setAreaSlots(slots.sort((a, b) => a.time.localeCompare(b.time)));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setAreaSlotsError(error instanceof Error ? error.message : "Failed to load time slots.");
+      } finally {
+        if (!controller.signal.aborted) setAreaSlotsLoading(false);
+      }
+    }
+
+    loadAreaSlots();
+    return () => controller.abort();
+  }, [loadsAreaSlots, baseUrl, resolvedCompanyId, areaId, date]);
+
   const dateOptions = useMemo(
     () =>
-      Array.from({ length: 14 }, (_, index) => {
+      Array.from({ length: BOOKING_WINDOW_DAYS }, (_, index) => {
         const next = new Date();
         next.setDate(next.getDate() + index);
         return toLocalISODate(next);
       }),
     []
   );
-  const timeOptions = useMemo(() => buildTimeSlots(preferences), [preferences]);
+  const generalTimeOptions = useMemo(() => buildTimeSlots(preferences), [preferences]);
+  const timeOptions = slotOnly
+    ? Array.from(new Set(areaSlots.map((slot) => slot.time)))
+    : generalTimeOptions;
+  const maxPartySize = preferences?.maxPartySize ?? DEFAULT_MAX_PARTY_SIZE;
 
-  const activeStepIndex = STEPS.indexOf(step);
-  const selectedArea = areas.find((area) => area.id === areaId) ?? null;
+  const activeStepIndex = steps.indexOf(step);
   const selectedTable =
     selectedArea?.items.find((item) => item.id === tableId && item.kind === "table") ??
     null;
@@ -538,16 +642,21 @@ function ReservationBookingFlow({
     price: 0,
     downpayment: 0,
   };
+  const bookingSlot = slotOnly
+    ? areaSlots.find((slot) => slot.time === time) ?? null
+    : selectedSlot;
   const guestDetailsReady = Boolean(details.name.trim() && details.phone.trim());
 
   const goTo = (nextStep: Step) => {
-    setDirection(STEPS.indexOf(nextStep) > activeStepIndex ? 1 : -1);
+    setDirection(steps.indexOf(nextStep) > activeStepIndex ? 1 : -1);
     setStep(nextStep);
+    // Once the page has loaded, the only error left to show is a failed submit.
+    if (resolvedCompanyId) setApiError("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const goBack = () => {
-    const previous = STEPS[Math.max(0, activeStepIndex - 1)];
+    const previous = steps[Math.max(0, activeStepIndex - 1)];
     if (previous && previous !== step) goTo(previous);
   };
 
@@ -559,16 +668,12 @@ function ReservationBookingFlow({
     setSelectedSlot(null);
 
     try {
-      const url = new URL(`${baseUrl}/reservations/slots/vacant`);
-      url.searchParams.set("companyId", resolvedCompanyId);
-      url.searchParams.set("areaId", selectedArea.id);
-      url.searchParams.set("tableId", nextTableId);
-      url.searchParams.set("from", date);
-      url.searchParams.set("to", date);
-      const res = await apiFetch(url.toString(), { headers: { Accept: "application/json" } });
-      if (!res.ok) throw new Error(await getResponseError(res));
-
-      const slots = (await parseListResponse(res)) as ReservationSlot[];
+      const slots = await fetchVacantSlots(baseUrl, {
+        companyId: resolvedCompanyId,
+        areaId: selectedArea.id,
+        date,
+        tableId: nextTableId,
+      });
       const matchingSlot = slots.find((slot) => slot.time === time);
       if (!matchingSlot) {
         const tableName =
@@ -587,8 +692,12 @@ function ReservationBookingFlow({
   };
 
   const completePayment = async () => {
-    if (!selectedSlot || !selectedArea || !selectedTable) {
-      setApiError("Please select an available table before continuing.");
+    if (!bookingSlot || !selectedArea || (!slotOnly && !selectedTable)) {
+      setApiError(
+        slotOnly
+          ? "Please select a time slot before continuing."
+          : "Please select an available table before continuing."
+      );
       return;
     }
 
@@ -597,15 +706,17 @@ function ReservationBookingFlow({
 
     try {
       const payload = {
-        slotId: selectedSlot.id,
-        tableId: selectedTable.id,
+        slotId: bookingSlot.id,
         pax: partySize,
         reservationNotes: details.notes.trim() || undefined,
         customerName: details.name.trim(),
         customerMobileNumber: details.phone.trim() || undefined,
         customerEmail: details.email.trim() || undefined,
-        reservationPrice: selectedRate.price,
-        downpaymentAmount: selectedRate.downpayment,
+        ...(selectedTable && {
+          tableId: selectedTable.id,
+          reservationPrice: selectedRate.price,
+          downpaymentAmount: selectedRate.downpayment,
+        }),
       };
 
       const res = await apiFetch(`${baseUrl}/reservations`, {
@@ -620,7 +731,7 @@ function ReservationBookingFlow({
 
       const data = await res.json();
       const payment = data?.payment as ReservationPayment | undefined;
-      const slotId = data?.id ?? data?.slotId ?? selectedSlot.id;
+      const slotId = data?.id ?? data?.slotId ?? bookingSlot.id;
       const paymentLink = payment?.paymentLink ?? data?.paymentLink ?? null;
 
       setSubmittedSlotId(slotId);
@@ -649,49 +760,45 @@ function ReservationBookingFlow({
     table: "Tap your table",
     tableDetails: "Table details",
     guest: "Almost there",
-    payment: "Secure your spot",
+    payment: slotOnly ? "Confirm your reservation" : "Secure your spot",
     success: "You are booked",
   }[step];
 
   const footerCta:
     | { label: string; disabled?: boolean; loading?: boolean; onPress: () => void }
     | null = (() => {
-    switch (step) {
-      case "date":
-        return { label: "Pick a time", onPress: () => goTo("time") };
-      case "time":
-        return { label: "Choose area", disabled: !time, onPress: () => goTo("area") };
-      case "area":
-        return { label: "Pick table", disabled: !areaId, onPress: () => goTo("table") };
-      case "table":
-        return {
-          label: "See table details",
-          disabled: !tableId || !selectedSlot || Boolean(slotLoadingTableId),
-          onPress: () => goTo("tableDetails"),
-        };
-      case "tableDetails":
-        return selectedTable ? { label: "Continue", onPress: () => goTo("guest") } : null;
-      case "guest":
-        return {
-          label: "Go to payment",
-          disabled: !guestDetailsReady,
-          onPress: () => goTo("payment"),
-        };
-      case "payment":
-        return selectedTable && selectedArea
-          ? {
-              label:
-                selectedRate.downpayment > 0
-                  ? `Pay ${formatMoney(selectedRate.downpayment)}`
-                  : "Confirm booking",
-              loading: paying,
-              disabled: paying,
-              onPress: completePayment,
-            }
-          : null;
-      default:
-        return null;
+    if (step === "success") return null;
+    if (step === "payment") {
+      return {
+        label:
+          selectedRate.downpayment > 0
+            ? `Pay ${formatMoney(selectedRate.downpayment)}`
+            : slotOnly
+              ? "Confirm reservation"
+              : "Confirm booking",
+        loading: paying,
+        disabled: paying,
+        onPress: completePayment,
+      };
     }
+
+    const next = steps[activeStepIndex + 1];
+    const blocked: Partial<Record<Step, boolean>> = {
+      date: layoutLoading, // the step order depends on the loaded areas
+      time: slotOnly ? !bookingSlot : !time,
+      area: !selectedArea,
+      table: !tableId || !selectedSlot || Boolean(slotLoadingTableId),
+      tableDetails: !selectedTable,
+      guest: !guestDetailsReady,
+    };
+    return {
+      label:
+        next === "payment" && slotOnly
+          ? "Review reservation"
+          : NEXT_STEP_LABELS[next] ?? "Continue",
+      disabled: blocked[step],
+      onPress: () => goTo(next),
+    };
   })();
 
   return (
@@ -719,13 +826,13 @@ function ReservationBookingFlow({
           {SHOW_PROGRESS && step !== "success" && (
             <div className="mt-4">
               <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>Step {Math.min(activeStepIndex + 1, 7)} of 7</span>
-                <span>{Math.round(((activeStepIndex + 1) / 7) * 100)}%</span>
+                <span>Step {activeStepIndex + 1} of {steps.length - 1}</span>
+                <span>{Math.round(((activeStepIndex + 1) / (steps.length - 1)) * 100)}%</span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
                 <motion.div
                   className="h-full rounded-full bg-emerald-500"
-                  animate={{ width: `${Math.min(((activeStepIndex + 1) / 7) * 100, 100)}%` }}
+                  animate={{ width: `${((activeStepIndex + 1) / (steps.length - 1)) * 100}%` }}
                   transition={{ type: "spring", stiffness: 260, damping: 28 }}
                 />
               </div>
@@ -754,13 +861,23 @@ function ReservationBookingFlow({
               transition={slide.transition}
               className="min-h-[70vh]"
             >
-              <HeroHeader title={stepTitle} />
+              <HeroHeader
+                title={stepTitle}
+                copy={
+                  areaFirst
+                    ? company?.name
+                      ? `Reserve at ${company.name}.`
+                      : "Choose your date, area, and time."
+                    : "Smooth, visual, and quick. Pick the exact spot you want."
+                }
+              />
 
               {step === "date" && (
                 <DateStep
                   date={date}
                   dates={dateOptions}
                   partySize={partySize}
+                  maxPartySize={maxPartySize}
                   onDate={setDate}
                   onPartySize={setPartySize}
                 />
@@ -771,6 +888,8 @@ function ReservationBookingFlow({
                   date={date}
                   time={time}
                   times={timeOptions}
+                  loading={slotOnly && areaSlotsLoading}
+                  error={slotOnly ? areaSlotsError : ""}
                   onTime={setTime}
                 />
               )}
@@ -780,7 +899,9 @@ function ReservationBookingFlow({
                   areas={areas}
                   floorplan={floorplan}
                   areaId={areaId}
+                  loading={layoutLoading}
                   onArea={(id) => {
+                    if (areaFirst && id !== areaId) setTime("");
                     setAreaId(id);
                     setTableId("");
                   }}
@@ -815,7 +936,7 @@ function ReservationBookingFlow({
                 />
               )}
 
-              {step === "payment" && selectedTable && selectedArea && (
+              {step === "payment" && selectedArea && (
                 <PaymentStep
                   date={date}
                   time={time}
@@ -825,10 +946,11 @@ function ReservationBookingFlow({
                   details={details}
                   rate={selectedRate}
                   payment={submittedPayment}
+                  preConfirmationNotes={preferences?.preConfirmationNotes}
                 />
               )}
 
-              {step === "success" && selectedArea && selectedTable && (
+              {step === "success" && selectedArea && (
                 <SuccessStep
                   area={selectedArea}
                   table={selectedTable}
@@ -1006,13 +1128,11 @@ function ReservationConfirmationScreen({
   );
 }
 
-function HeroHeader({ title }: { title: string }) {
+function HeroHeader({ title, copy }: { title: string; copy: string }) {
   return (
     <div className="mb-5">
       <h1 className="text-3xl font-black tracking-tight text-slate-950">{title}</h1>
-      <p className="mt-2 text-sm leading-6 text-slate-500">
-        Smooth, visual, and quick. Pick the exact spot you want.
-      </p>
+      <p className="mt-2 text-sm leading-6 text-slate-500">{copy}</p>
     </div>
   );
 }
@@ -1021,12 +1141,14 @@ function DateStep({
   date,
   dates,
   partySize,
+  maxPartySize,
   onDate,
   onPartySize,
 }: {
   date: string;
   dates: string[];
   partySize: number;
+  maxPartySize: number;
   onDate: (date: string) => void;
   onPartySize: (count: number) => void;
 }) {
@@ -1064,7 +1186,7 @@ function DateStep({
 
       <GlassPanel icon={<Users size={18} />} title="How many guests?">
         <div className="grid grid-cols-5 gap-2">
-          {[2, 3, 4, 5, 6, 7, 8, 9, 10, 12].map((count) => (
+          {Array.from({ length: Math.max(1, maxPartySize - 1) }, (_, index) => index + 2).map((count) => (
             <button
               key={count}
               type="button"
@@ -1089,36 +1211,50 @@ function TimeStep({
   date,
   time,
   times,
+  loading,
+  error,
   onTime,
 }: {
   date: string;
   time: string;
   times: string[];
+  loading: boolean;
+  error: string;
   onTime: (time: string) => void;
 }) {
   return (
     <div className="space-y-5">
       <GlassPanel icon={<Clock3 size={18} />} title={formatDateLabel(date)}>
-        <div className="grid grid-cols-3 gap-3">
-          {times.map((slot) => {
-            const active = slot === time;
-            return (
-              <button
-                key={slot}
-                type="button"
-                onClick={() => onTime(slot)}
-                className={cn(
-                  "rounded-2xl border px-2 py-4 text-sm font-black shadow-sm transition active:scale-95",
-                  active
-                    ? "border-cyan-400 bg-cyan-500 text-white shadow-cyan-100"
-                    : "border-white bg-white text-slate-700"
-                )}
-              >
-                {formatTimeLabel(slot)}
-              </button>
-            );
-          })}
-        </div>
+        {loading ? (
+          <EmptyState title="Loading times" copy="Checking what is still available." />
+        ) : error ? (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
+            {error}
+          </div>
+        ) : times.length === 0 ? (
+          <EmptyState title="No times available" copy="Try another date or area." />
+        ) : (
+          <div className="grid grid-cols-3 gap-3">
+            {times.map((slot) => {
+              const active = slot === time;
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  onClick={() => onTime(slot)}
+                  className={cn(
+                    "rounded-2xl border px-2 py-4 text-sm font-black shadow-sm transition active:scale-95",
+                    active
+                      ? "border-cyan-400 bg-cyan-500 text-white shadow-cyan-100"
+                      : "border-white bg-white text-slate-700"
+                  )}
+                >
+                  {formatTimeLabel(slot)}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </GlassPanel>
     </div>
   );
@@ -1128,36 +1264,51 @@ function AreaStep({
   areas,
   floorplan,
   areaId,
+  loading,
   onArea,
 }: {
   areas: Area[];
   floorplan: FloorplanLayout;
   areaId: string;
+  loading: boolean;
   onArea: (id: string) => void;
 }) {
+  // Areas that were never placed on the floorplan still have to be bookable.
+  const mappedAreaIds = new Set(floorplan.items.map((item) => item.areaId));
+  const hasFloorplan = areas.some((area) => mappedAreaIds.has(area.id));
+
   return (
     <div className="space-y-5">
-      <GlassPanel icon={<MapPinned size={18} />} title="Tap an area on the floorplan">
-        {floorplan.items.length ? (
-          <FloorplanPreview
-            areas={areas}
-            floorplan={floorplan}
-            selectedAreaId={areaId}
-            onArea={onArea}
-          />
-        ) : (
-          <div className="grid grid-cols-2 gap-3">
-            {areas.map((area, index) => (
-              <AreaCard
-                key={area.id}
-                area={area}
-                color={PALETTE[index % PALETTE.length]}
-                active={area.id === areaId}
-                onClick={() => onArea(area.id)}
-              />
-            ))}
+      <GlassPanel
+        icon={<MapPinned size={18} />}
+        title={hasFloorplan ? "Tap an area on the floorplan" : "Tap an area"}
+      >
+        <div className="space-y-4">
+          {hasFloorplan && (
+            <FloorplanPreview
+              areas={areas}
+              floorplan={floorplan}
+              selectedAreaId={areaId}
+              onArea={onArea}
+            />
+          )}
+          <div className="grid grid-cols-2 gap-3 empty:hidden">
+            {areas.map((area, index) =>
+              mappedAreaIds.has(area.id) ? null : (
+                <AreaCard
+                  key={area.id}
+                  area={area}
+                  color={PALETTE[index % PALETTE.length]}
+                  active={area.id === areaId}
+                  onClick={() => onArea(area.id)}
+                />
+              )
+            )}
           </div>
-        )}
+          {!areas.length && !loading && (
+            <EmptyState title="No areas yet" copy="No areas have been published for booking." />
+          )}
+        </div>
       </GlassPanel>
 
       <SelectedPill>
@@ -1318,18 +1469,55 @@ function PaymentStep({
   details,
   rate,
   payment,
+  preConfirmationNotes,
 }: {
   date: string;
   time: string;
   area: Area;
-  table: TableItem;
+  table: TableItem | null;
   partySize: number;
   details: CustomerDetails;
   rate: DayRate;
   payment: ReservationPayment | null;
+  preConfirmationNotes?: string | null;
 }) {
+  const pleaseNote = preConfirmationNotes ? (
+    <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-900">
+      <div className="font-black">Please note</div>
+      <p className="mt-1 whitespace-pre-wrap leading-6">{preConfirmationNotes}</p>
+    </div>
+  ) : null;
+
+  if (!table) {
+    return (
+      <div className="space-y-5">
+        {pleaseNote}
+        <div className="overflow-hidden rounded-[2rem] bg-white shadow-xl shadow-emerald-900/5">
+          {area.photoUrl && (
+            <img src={area.photoUrl} alt={area.name} className="h-48 w-full object-cover" />
+          )}
+          <div className="p-5">
+            <SummaryStrip
+              rows={[
+                ["Area", area.name],
+                ["Date", formatDateLabel(date)],
+                ["Time", formatTimeLabel(time)],
+                ["Guests", String(partySize)],
+                ["Name", details.name],
+                ["Mobile", details.phone],
+                ["Email", details.email],
+                ["Notes", details.notes],
+              ]}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
+      {pleaseNote}
       <div className="rounded-[2rem] bg-slate-950 p-5 text-white shadow-2xl shadow-slate-900/20">
         <div className="mb-8 flex items-center justify-between">
           <div className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-300">
@@ -1384,7 +1572,7 @@ function SuccessStep({
   onRestart,
 }: {
   area: Area;
-  table: TableItem;
+  table: TableItem | null;
   date: string;
   time: string;
   partySize: number;
@@ -1417,11 +1605,11 @@ function SuccessStep({
         <SummaryStrip
           rows={[
             ["Area", area.name],
-            ["Table", table.name],
+            ...(table ? [["Table", table.name] as [string, string]] : []),
             ["Date", formatDateLabel(date)],
             ["Time", formatTimeLabel(time)],
             ["Guests", String(partySize)],
-            ["Paid", formatMoney(rate.downpayment)],
+            ...(table ? [["Paid", formatMoney(rate.downpayment)] as [string, string]] : []),
             ["Reference", submittedSlotId ? submittedSlotId.slice(0, 8) : "-"],
           ]}
         />
@@ -1651,13 +1839,26 @@ function AreaCard({
           : "inset 0 0 0 1px rgba(226, 232, 240, 0.85)",
       }}
     >
-      <div
-        className="mb-4 h-16 rounded-2xl"
-        style={{ backgroundColor: `${color}${active ? "80" : "33"}` }}
-      />
+      {area.photoUrl ? (
+        <img
+          src={area.photoUrl}
+          alt=""
+          loading="lazy"
+          className="mb-4 aspect-[4/3] w-full rounded-2xl object-cover"
+        />
+      ) : (
+        <div
+          className={cn("mb-4 rounded-2xl", hasTables(area) ? "h-16" : "aspect-[4/3]")}
+          style={{ backgroundColor: `${color}${active ? "80" : "33"}` }}
+        />
+      )}
       <div className="text-sm font-black text-slate-900">{area.name}</div>
       <div className="mt-1 text-xs text-slate-500">
-        {area.items.filter((item) => item.kind === "table").length} tables
+        {hasTables(area)
+          ? `${area.items.filter((item) => item.kind === "table").length} tables`
+          : area.seats
+            ? `Up to ${area.seats} seats`
+            : "See availability"}
       </div>
     </button>
   );
@@ -1736,7 +1937,7 @@ function SummaryStrip({ rows }: { rows: Array<[string, string]> }) {
       {rows.map(([label, value]) => (
         <div key={label} className="flex items-center justify-between gap-4 text-sm">
           <span className="text-slate-500">{label}</span>
-          <span className="text-right font-black text-slate-900">{value || "-"}</span>
+          <span className="min-w-0 whitespace-pre-wrap break-words text-right font-black text-slate-900">{value || "-"}</span>
         </div>
       ))}
     </div>

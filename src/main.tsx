@@ -8,7 +8,6 @@ import { logger } from "./telemetry";
 import { TelemetryErrorBoundary } from "@orda/logger/react";
 import FormFillApp from "./forms/FormFillApp";
 import MenuApp from "./menu/MenuApp";
-import ReservationApp from "./reservations/ReservationApp";
 import TableMapApp from "./reservations/TableMapApp";
 import FloorplanApp from "./reservations/FloorplanApp";
 import TableReservationCustomerApp from "./reservations/TableReservationCustomerApp";
@@ -47,9 +46,9 @@ function App() {
       <Route path="/o/:orderId" element={<MenuApp customerOrdersMode />} />
       {/* Backup Route since some links use it */}
       <Route path="/" element={<MenuApp />} />
-      <Route path="/reservations" element={<ReservationApp />} />
+      <Route path="/reservations" element={<TableReservationCustomerApp />} />
       <Route path="/reservations/confirmation/:slotId" element={<TableReservationCustomerApp />} />
-      <Route path="/reservations/:companyId" element={<ReservationApp />} />
+      <Route path="/reservations/:companyId" element={<TableReservationCustomerApp />} />
       <Route path="/reservation-by-table" element={<TableMapApp />} />
       <Route path="/floorplan" element={<FloorplanApp />} />
       <Route path="/table-reservation" element={<TableReservationCustomerApp />} />
