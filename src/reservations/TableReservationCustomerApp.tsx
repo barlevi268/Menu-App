@@ -1,1016 +1,1062 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { Button, cn } from "@heroui/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, type Variants } from "framer-motion";
 import {
+  AlertCircle,
+  Armchair,
   ArrowLeft,
+  ArrowRight,
   CalendarDays,
-  CheckCircle2,
-  ChevronRight,
+  CalendarHeart,
+  Check,
   Clock3,
   CreditCard,
-  ImagePlus,
-  MapPinned,
-  Sparkles,
-  User,
+  Hourglass,
+  Info,
+  MapPin,
+  PartyPopper,
+  RefreshCw,
   Users,
 } from "lucide-react";
-import { Input, Textarea } from "../ui/heroui";
-import type { GridRect } from "./gridLayout";
+import MenuBrand from "../menu/components/MenuBrand";
 import { apiFetch } from "../telemetry";
+import {
+  Confetti,
+  PoweredByOrda,
+  ReserveCta,
+  ReserveFrame,
+  StateScreen,
+  SummaryChips,
+  Ticket,
+  Words,
+  type SummaryChip,
+} from "./customer/ReserveBits";
+import type { TableNudge } from "./customer/ReserveMaps";
+import {
+  AreaStep,
+  DateStep,
+  GuestStep,
+  ReviewStep,
+  StepHead,
+  SuccessStep,
+  TableStep,
+  TimeStep,
+} from "./customer/ReserveSteps";
+import {
+  BOOKING_WINDOW_DAYS,
+  DEFAULT_MAX_PARTY_SIZE,
+  MIN_PARTY_SIZE,
+  areaBlock,
+  areaFits,
+  buildTimeSlots,
+  cx,
+  fetchVacantSlots,
+  firstName,
+  formatDateLabel,
+  formatMoney,
+  formatTimeLabel,
+  getResponseError,
+  getRouteContext,
+  guestErrors,
+  hasTables,
+  isPastTime,
+  largestTable,
+  normalizeLayout,
+  openTimes,
+  pluralize,
+  tablesOf,
+  toLocalISODate,
+  type Area,
+  type ConfirmationResponse,
+  type CustomerDetails,
+  type FloorplanLayout,
+  type LayoutResponse,
+  type PreferencesResponse,
+  type ReservationCompany,
+  type ReservationPayment,
+  type ReservationPreferences,
+  type ReservationSlot,
+  type Step,
+  type TableItem,
+} from "./customer/reserveModel";
+import {
+  recallBooking,
+  rememberBooking,
+  settleBooking,
+  unfinishedBooking,
+  useReserveBrand,
+} from "./customer/useReserveBrand";
 
-const AREAS_KEY = "reservation-by-table:areas";
-const FLOORPLAN_KEY = "reservation-floorplan:layout";
+type Config = { areas: Area[]; floorplan: FloorplanLayout };
+type AreaTimes = { key: string; slots: ReservationSlot[]; error: string };
+/** What is known about each table of one area on one day at one time: its free slot, or that it is taken. */
+type TableChecks = { key: string; found: Record<string, ReservationSlot | "taken"> };
 
-const TABLE_COLS = 96;
-const TABLE_ROWS = 64;
-const LONG_AXIS = 96;
-const SHORT_AXIS = 64;
-const OBJECT_STRIPE = 3;
+/** A booking made here and waiting for its down payment. */
+type Held = { areaId: string; date: string; tableId: string | null; slot: ReservationSlot; paymentLink: string };
 
-const PALETTE = [
-  "#0ea5e9",
-  "#10b981",
-  "#f59e0b",
-  "#8b5cf6",
-  "#f43f5e",
-  "#14b8a6",
-  "#6366f1",
-  "#f97316",
-];
+const NO_CHECKS: TableChecks["found"] = {};
+/** How many tables are asked about at once, and at most, when a table map opens. */
+const TABLE_CHECK_LANES = 4;
+const MAX_TABLE_CHECKS = 24;
 
-const TIME_SLOTS = [
-  "11:30",
-  "12:00",
-  "12:30",
-  "13:00",
-  "13:30",
-  "17:30",
-  "18:00",
-  "18:30",
-  "19:00",
-  "19:30",
-  "20:00",
-  "20:30",
-  "21:00",
-  "21:30",
-];
-
-const STEPS = [
-  "date",
-  "time",
-  "area",
-  "table",
-  "tableDetails",
-  "guest",
-  "payment",
-  "success",
-] as const;
-
-const SHOW_PROGRESS = false;
-
-const BOOKING_WINDOW_DAYS = 60;
-const DEFAULT_MAX_PARTY_SIZE = 20;
-
-type Step = (typeof STEPS)[number];
-
-// The footer button is named after the step it leads to.
-const NEXT_STEP_LABELS: Partial<Record<Step, string>> = {
-  time: "Pick a time",
-  area: "Choose area",
-  table: "Pick table",
-  tableDetails: "See table details",
-  guest: "Continue",
-  payment: "Go to payment",
-};
-type Kind = "table" | "object";
-type Shape =
-  | "square"
-  | "circle"
-  | "l-shape"
-  | "c-shape"
-  | "image"
-  | "label"
-  | "separator";
-
-type DayRate = { price: number; downpayment: number };
-
-type TableItem = GridRect & {
-  id: string;
-  kind: Kind;
-  shape: Shape;
-  rotation: number;
-  name: string;
-  capacity: number;
-  rates: DayRate[];
-  picture: string | null;
-  pictureUrl?: string | null;
-  imageAspectRatio?: number;
-  description: string;
-};
-
-type Area = {
-  id: string;
-  name: string;
-  items: TableItem[];
-  photoUrl?: string | null;
-  seats?: number | null;
-};
-
-type FloorplanItem = GridRect & {
-  id: string;
-  areaId: string;
-};
-
-type FloorplanLayout = {
-  background: string | null;
-  orientation: "horizontal" | "vertical";
-  items: FloorplanItem[];
-};
-
-type CustomerDetails = {
-  name: string;
-  phone: string;
-  email: string;
-  notes: string;
-};
-
-type ReservationPreferences = {
-  slotDurationMinutes?: number | null;
-  openingHour?: number | null;
-  closingHour?: number | null;
-  maxPartySize?: number | null;
-  preConfirmationNotes?: string | null;
-};
-
-type ReservationCompany = {
-  id?: string | null;
-  name?: string | null;
-  address?: string | null;
-};
-
-type PreferencesResponse = {
-  company?: ReservationCompany | null;
-  preferences?: ReservationPreferences | null;
-  areas?: Array<{
-    id: string;
-    name: string;
-    slots?: number | null;
-    photoUrl?: string | null;
-  }> | null;
-};
-
-type LayoutResponse = {
-  schemaVersion: 1;
-  companyId: string;
-  floorplan: {
-    orientation: "horizontal" | "vertical";
-    backgroundImageUrl?: string | null;
-    background?: string | null;
-    items: FloorplanItem[];
-  };
-  areas: Array<{
-    id: string;
-    name: string;
-    items: TableItem[];
-  }>;
-};
-
-type ReservationSlot = {
-  id: string;
-  date: string;
-  time: string;
-  areaId?: string;
-  area_id?: string;
-  tableId?: string | null;
-};
-
-type ReservationPayment = {
-  amount?: number | null;
-  status?: "unpaid" | "paid" | "failed" | string | null;
-  paymentLink?: string | null;
-  currency?: string | null;
-};
-
-type ConfirmationResponse = {
-  date?: string | null;
-  time?: string | null;
-  area?: { id?: string | null; name?: string | null; picture?: string | null } | null;
-  customerName?: string | null;
-};
-
-type RouteContext = {
-  companyIdOrSlug: string;
-  confirmationSlotId: string | null;
-};
-
-const slide = {
-  initial: { opacity: 0, x: 28, scale: 0.98 },
-  animate: { opacity: 1, x: 0, scale: 1 },
-  exit: { opacity: 0, x: -28, scale: 0.98 },
-  transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const },
-};
-
-const normalizeRotation = (rotation = 0) => ((rotation % 360) + 360) % 360;
-
-const toLocalISODate = (date: Date) =>
-  [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-");
-
-const formatMoney = (value: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "PHP",
-    maximumFractionDigits: 0,
-  }).format(value || 0);
-
-const formatDateLabel = (iso: string) =>
-  new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  }).format(new Date(`${iso}T00:00:00`));
-
-const formatTimeLabel = (hhmm: string) =>
-  new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(`2026-01-01T${hhmm}:00`));
-
-const getRouteContext = (): RouteContext => {
-  const params = new URLSearchParams(window.location.search);
-  const segments = window.location.pathname.split("/").filter(Boolean);
-  const paramCompanyId =
-    params.get("companyId") ||
-    params.get("companyID") ||
-    params.get("id") ||
-    params.get("cid") ||
-    "";
-  const fallbackCompanyId = import.meta.env.VITE_COMPANY_ID || "";
-
-  if (segments[0] === "reservations" && segments[1] === "confirmation") {
-    return {
-      confirmationSlotId: segments[2] || params.get("slotId") || null,
-      companyIdOrSlug: paramCompanyId || fallbackCompanyId,
-    };
-  }
-
-  if (segments[0] === "reservations") {
-    return {
-      confirmationSlotId: null,
-      companyIdOrSlug: paramCompanyId || segments[1] || "",
-    };
-  }
-
-  if (segments[0] === "table-reservation" || segments[0] === "reserve-table") {
-    return {
-      confirmationSlotId: null,
-      companyIdOrSlug: paramCompanyId || segments[1] || fallbackCompanyId,
-    };
-  }
-
-  return {
-    confirmationSlotId: params.get("slotId"),
-    companyIdOrSlug: paramCompanyId || fallbackCompanyId,
-  };
-};
-
-const getResponseError = async (res: Response) => {
-  const contentType = res.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) {
-    try {
-      const data = await res.json();
-      return data?.message ? String(data.message) : JSON.stringify(data);
-    } catch {
-      /* ignore malformed error body */
-    }
-  }
-  const text = await res.text().catch(() => "");
-  return text || `Request failed with status ${res.status}`;
-};
-
-const parseListResponse = async (res: Response) => {
-  const data = await res.json();
-  return Array.isArray(data) ? data : data?.data ?? data?.documents ?? [];
-};
-
-const fetchVacantSlots = async (
-  baseUrl: string,
-  query: { companyId: string; areaId: string; date: string; tableId?: string },
-  signal?: AbortSignal
-): Promise<ReservationSlot[]> => {
-  const url = new URL(`${baseUrl}/reservations/slots/vacant`);
-  url.searchParams.set("companyId", query.companyId);
-  url.searchParams.set("areaId", query.areaId);
-  if (query.tableId) url.searchParams.set("tableId", query.tableId);
-  url.searchParams.set("from", query.date);
-  url.searchParams.set("to", query.date);
-  const res = await apiFetch(url.toString(), { headers: { Accept: "application/json" }, signal });
-  if (!res.ok) throw new Error(await getResponseError(res));
-  return parseListResponse(res);
-};
-
-const buildTimeSlots = (preferences: ReservationPreferences | null) => {
-  const openingHour = preferences?.openingHour ?? 11;
-  const closingHour = preferences?.closingHour ?? 22;
-  const duration = preferences?.slotDurationMinutes ?? 30;
-  const start = Math.max(0, openingHour * 60);
-  const end = Math.min(24 * 60, closingHour * 60);
-  if (duration <= 0 || start >= end) return TIME_SLOTS;
-
-  const slots: string[] = [];
-  for (let minutes = start; minutes + duration <= end; minutes += duration) {
-    const hour = Math.floor(minutes / 60);
-    const minute = minutes % 60;
-    slots.push(`${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
-  }
-  return slots.length ? slots : TIME_SLOTS;
-};
-
-const emptyRates = (): DayRate[] =>
-  Array.from({ length: 7 }, () => ({ price: 0, downpayment: 0 }));
-
-const normalizeItems = (items: Array<Partial<TableItem>> = []) =>
-  items.map((item) => ({
-    ...item,
-    id: item.id ?? `item_${Math.random().toString(36).slice(2)}`,
-    kind: item.kind ?? "table",
-    shape: item.shape ?? "square",
-    col: item.col ?? 0,
-    row: item.row ?? 0,
-    w: item.w ?? 8,
-    h: item.h ?? 8,
-    rotation: item.rotation ?? 0,
-    capacity: item.capacity ?? 2,
-    name: item.name ?? "Table",
-    rates:
-      Array.isArray(item.rates) && item.rates.length >= 7
-        ? item.rates
-        : emptyRates(),
-    picture: item.picture ?? item.pictureUrl ?? null,
-    pictureUrl: item.pictureUrl ?? item.picture ?? null,
-    description: item.description ?? "",
-  })) as TableItem[];
-
-const normalizeLayout = (
-  layout: LayoutResponse,
-  publishedAreas: PreferencesResponse["areas"]
-) => ({
-  areas: (layout.areas ?? []).map((area): Area => {
-    const published = publishedAreas?.find((entry) => entry.id === area.id);
-    return {
-      id: area.id,
-      name: area.name,
-      items: normalizeItems(area.items ?? []),
-      photoUrl: published?.photoUrl ?? null,
-      seats: published?.slots ?? null,
-    };
-  }),
-  floorplan: {
-    background: layout.floorplan?.backgroundImageUrl ?? layout.floorplan?.background ?? null,
-    orientation: layout.floorplan?.orientation ?? "horizontal",
-    items: Array.isArray(layout.floorplan?.items) ? layout.floorplan.items : [],
-  } satisfies FloorplanLayout,
+const emptyConfig = (): Config => ({
+  areas: [],
+  floorplan: { background: null, orientation: "horizontal", items: [] },
 });
 
-const readConfig = () => {
-  let areas: Area[] = [];
-  let floorplan: FloorplanLayout = {
-    background: null,
-    orientation: "horizontal",
-    items: [],
-  };
+const JSON_HEADERS = { Accept: "application/json" };
 
-  try {
-    const rawAreas = window.localStorage.getItem(AREAS_KEY);
-    if (rawAreas) {
-      const parsed = JSON.parse(rawAreas) as Area[];
-      if (Array.isArray(parsed) && parsed.length) {
-        areas = parsed.map((area) => ({
-          id: area.id,
-          name: area.name,
-          items: normalizeItems(area.items ?? []),
-        }));
-      }
-    }
+const LOADING_LINES = ["Setting the table…", "Polishing the glasses…", "Checking the book…"];
 
-    const rawFloorplan = window.localStorage.getItem(FLOORPLAN_KEY);
-    if (rawFloorplan) {
-      const parsed = JSON.parse(rawFloorplan) as Partial<FloorplanLayout>;
-      floorplan = {
-        background: parsed.background ?? null,
-        orientation: parsed.orientation ?? "horizontal",
-        items: Array.isArray(parsed.items) ? parsed.items : [],
-      };
-    }
-  } catch {
-    /* ignore malformed local storage */
-  }
-
-  return { areas, floorplan };
+// What the main button says when it leads to each step.
+const LEADS_TO: Partial<Record<Step, string>> = {
+  time: "Pick a time",
+  area: "Choose where to sit",
+  table: "Pick your table",
+  guest: "Add your details",
+  review: "Review booking",
 };
 
-// Areas without tables on the map are booked by area and time slot only.
-const hasTables = (area: Area) => area.items.some((item) => item.kind === "table");
+const SLIDE: Variants = {
+  enter: (direction: number) => ({ opacity: 0, x: direction * 28 }),
+  center: { opacity: 1, x: 0, transition: { type: "spring", stiffness: 380, damping: 34 } },
+  exit: (direction: number) => ({
+    opacity: 0,
+    x: direction * -28,
+    transition: { duration: 0.14, ease: "easeIn" },
+  }),
+};
 
-const layerFor = (item: TableItem) =>
-  item.kind === "table" ? "table" : item.shape === "label" ? "label" : "shape";
-
-const objectZ = (item: TableItem) =>
-  layerFor(item) === "shape" ? 10 : layerFor(item) === "label" ? 20 : 30;
-
-const polygonPath = (pts: number[][]) =>
-  pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0]},${p[1]}`).join(" ") +
-  " Z";
-
-function lcPolygon(
-  shape: Shape,
-  W: number,
-  H: number,
-  t: number,
-  rotation: number
-) {
-  if (shape === "l-shape") {
-    switch (normalizeRotation(rotation)) {
-      case 90:
-        return [[0, 0], [W, 0], [W, t], [t, t], [t, H], [0, H]];
-      case 180:
-        return [[0, 0], [W, 0], [W, H], [W - t, H], [W - t, t], [0, t]];
-      case 270:
-        return [[W, 0], [W, H], [0, H], [0, H - t], [W - t, H - t], [W - t, 0]];
-      default:
-        return [[0, 0], [t, 0], [t, H - t], [W, H - t], [W, H], [0, H]];
-    }
-  }
-
-  switch (normalizeRotation(rotation)) {
-    case 90:
-      return [[0, 0], [W, 0], [W, H], [W - t, H], [W - t, t], [t, t], [t, H], [0, H]];
-    case 180:
-      return [[0, 0], [W, 0], [W, H], [0, H], [0, H - t], [W - t, H - t], [W - t, t], [0, t]];
-    case 270:
-      return [[0, 0], [0, H], [W, H], [W, 0], [W - t, 0], [W - t, H - t], [t, H - t], [t, 0]];
-    default:
-      return [[0, 0], [W, 0], [W, t], [t, t], [t, H - t], [W, H - t], [W, H], [0, H]];
-  }
-}
+const messageOf = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback;
 
 export default function TableReservationCustomerApp() {
-  const baseUrl = useMemo(
-    () => import.meta.env.VITE_API_BASE_URL || "https://api.orda.co",
-    []
-  );
+  const baseUrl = useMemo(() => import.meta.env.VITE_API_BASE_URL || "https://api.orda.co", []);
   const route = useMemo(getRouteContext, []);
 
   if (route.confirmationSlotId) {
     return (
-      <ReservationConfirmationScreen
+      <ReservationConfirmation
         baseUrl={baseUrl}
         slotId={route.confirmationSlotId}
+        routeCompanyKey={route.companyIdOrSlug}
       />
     );
   }
 
-  return <ReservationBookingFlow baseUrl={baseUrl} companyIdOrSlug={route.companyIdOrSlug} />;
+  return <ReservationBooking baseUrl={baseUrl} companyKey={route.companyIdOrSlug} />;
 }
 
-function ReservationBookingFlow({
-  baseUrl,
-  companyIdOrSlug,
-}: {
-  baseUrl: string;
-  companyIdOrSlug: string;
-}) {
-  const [config, setConfig] = useState(readConfig);
-  const todayISO = useMemo(() => toLocalISODate(new Date()), []);
+function Loader() {
+  const [line, setLine] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setLine((current) => (current + 1) % LOADING_LINES.length), 1600);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <StateScreen thinking title={LOADING_LINES[line]} />;
+}
 
+function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyKey: string }) {
+  const [config, setConfig] = useState(emptyConfig);
+  const [loading, setLoading] = useState(Boolean(companyKey));
+  const [loadError, setLoadError] = useState("");
+  const [loadTry, setLoadTry] = useState(0);
+  const [company, setCompany] = useState<ReservationCompany | null>(null);
+  const [preferences, setPreferences] = useState<ReservationPreferences | null>(null);
+  const [companyId, setCompanyId] = useState("");
+
+  const todayISO = useMemo(() => toLocalISODate(new Date()), []);
   const [step, setStep] = useState<Step>("date");
   const [direction, setDirection] = useState(1);
   const [date, setDate] = useState(todayISO);
   const [time, setTime] = useState("");
   const [areaId, setAreaId] = useState("");
   const [tableId, setTableId] = useState("");
-  const [partySize, setPartySize] = useState(2);
-  const [details, setDetails] = useState<CustomerDetails>({
-    name: "",
-    phone: "",
-    email: "",
-    notes: "",
-  });
-  const [paying, setPaying] = useState(false);
-  const [layoutLoading, setLayoutLoading] = useState(true);
-  const [apiError, setApiError] = useState("");
-  const [company, setCompany] = useState<ReservationCompany | null>(null);
-  const [preferences, setPreferences] = useState<ReservationPreferences | null>(null);
-  const [resolvedCompanyId, setResolvedCompanyId] = useState("");
-  const [selectedSlot, setSelectedSlot] = useState<ReservationSlot | null>(null);
-  const [slotLoadingTableId, setSlotLoadingTableId] = useState<string | null>(null);
-  const [slotError, setSlotError] = useState("");
-  const [areaSlots, setAreaSlots] = useState<ReservationSlot[]>([]);
-  const [areaSlotsLoading, setAreaSlotsLoading] = useState(false);
-  const [areaSlotsError, setAreaSlotsError] = useState("");
-  const [submittedPayment, setSubmittedPayment] = useState<ReservationPayment | null>(null);
+  const [partySize, setPartySize] = useState(MIN_PARTY_SIZE);
+  const [details, setDetails] = useState<CustomerDetails>({ name: "", phone: "", email: "", notes: "" });
+
+  const [checks, setChecks] = useState<TableChecks>({ key: "", found: NO_CHECKS });
+  // Slots the server turned down when booking. They stay taken, whatever a later look at the map says.
+  const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const [checkingAll, setCheckingAll] = useState(false);
+  const [checkingTableId, setCheckingTableId] = useState<string | null>(null);
+  const [tableNotice, setTableNotice] = useState("");
+  const [nudge, setNudge] = useState<TableNudge | null>(null);
+  const tableCheck = useRef(0);
+
+  const [areaTimes, setAreaTimes] = useState<AreaTimes | null>(null);
+  const [areaTimesTry, setAreaTimesTry] = useState(0);
+
+  const [guestAttempt, setGuestAttempt] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [submittedSlotId, setSubmittedSlotId] = useState<string | null>(null);
+  const [burst, setBurst] = useState(0);
+  // A guest who leaves the payment page comes back to a booking that is already held for them.
+  const [held, setHeld] = useState<Held | null>(null);
+  const [unfinished] = useState(() => unfinishedBooking(companyKey));
+  // Once the guest has moved between steps, each new step takes the focus.
+  const moved = useRef(false);
+
+  const { brand, preferences: look, ready } = useReserveBrand({
+    baseUrl,
+    companyKey,
+    companyId: companyId || null,
+    configDone: !loading,
+  });
 
   const { areas, floorplan } = config;
+  const onlyArea = areas.length === 1 ? areas[0] : null;
   const selectedArea = areas.find((area) => area.id === areaId) ?? null;
   const slotOnly = Boolean(selectedArea && !hasTables(selectedArea));
-  // Slot-only areas each publish their own times, so the area has to be picked before the time.
-  const areaFirst = areas.length
-    ? areas.some((area) => !hasTables(area))
-    : !layoutLoading;
-  const steps: readonly Step[] = !areaFirst
-    ? STEPS
-    : slotOnly
-      ? ["date", "area", "time", "guest", "payment", "success"]
-      : ["date", "area", "time", "table", "tableDetails", "guest", "payment", "success"];
+  // Areas booked without a table each publish their own times, so there the area comes before the time.
+  const areaFirst = areas.some((area) => !hasTables(area));
+  const steps = useMemo<Step[]>(() => {
+    const order: Step[] = !areaFirst
+      ? ["date", "time", "area", "table", "guest", "review", "success"]
+      : slotOnly
+        ? ["date", "area", "time", "guest", "review", "success"]
+        : ["date", "area", "time", "table", "guest", "review", "success"];
+    // A restaurant with one area has nothing to choose there.
+    return onlyArea ? order.filter((entry) => entry !== "area") : order;
+  }, [areaFirst, slotOnly, onlyArea]);
+  const stepIndex = steps.indexOf(step);
+
+  // A table counts as picked for as long as it is known to be free.
+  const checksKey = `${areaId}|${date}|${time}`;
+  const found = useMemo(() => {
+    const seen = checks.key === checksKey ? checks.found : NO_CHECKS;
+    const lost = Array.from(refused)
+      .filter((entry) => entry.startsWith(`${checksKey}|`))
+      .map((entry) => entry.slice(checksKey.length + 1));
+    return lost.length ? { ...seen, ...Object.fromEntries(lost.map((id) => [id, "taken" as const])) } : seen;
+  }, [checks, refused, checksKey]);
+  const heldHere = held && held.areaId === areaId && held.date === date ? held : null;
+  const heldTableId = heldHere && heldHere.slot.time === time ? heldHere.tableId : null;
+  // The guest's own held table reads as taken to everyone else, not to them.
+  const checkOf = (id: string) => (heldHere && heldTableId === id ? heldHere.slot : found[id]);
+  const pickedTable = selectedArea?.items.find((item) => item.id === tableId && item.kind === "table") ?? null;
+  const pickedCheck = pickedTable ? checkOf(pickedTable.id) : undefined;
+  const selectedSlot = pickedCheck && pickedCheck !== "taken" ? pickedCheck : null;
+  const selectedTable = selectedSlot ? pickedTable : null;
+  const lostTable = pickedCheck === "taken" ? pickedTable : null;
+  const fittingTables = useMemo(
+    () => (selectedArea ? tablesOf(selectedArea).filter((table) => table.capacity >= partySize) : []),
+    [selectedArea, partySize]
+  );
+  const takenTableIds = useMemo(
+    () =>
+      new Set(
+        fittingTables
+          .filter((table) => found[table.id] === "taken" && table.id !== heldTableId)
+          .map((table) => table.id)
+      ),
+    [fittingTables, found, heldTableId]
+  );
+  const pendingTableIds = useMemo(
+    () =>
+      new Set(
+        checkingAll
+          ? fittingTables.filter((table) => !found[table.id] && table.id !== heldTableId).map((table) => table.id)
+          : []
+      ),
+    [checkingAll, fittingTables, found, heldTableId]
+  );
+  const soldOut = fittingTables.length > 0 && takenTableIds.size === fittingTables.length;
+  const dayRate = selectedTable?.rates[new Date(`${date}T00:00:00`).getDay()];
+  const rate = { price: Number(dayRate?.price) || 0, downpayment: Number(dayRate?.downpayment) || 0 };
+
+  // With a table map everywhere, nobody can book for more guests than the biggest table seats.
+  const maxParty = useMemo(() => {
+    const limit = Number(preferences?.maxPartySize) > 0 ? Number(preferences?.maxPartySize) : DEFAULT_MAX_PARTY_SIZE;
+    const seats = areas.map(largestTable);
+    const biggest = seats.length && seats.every((count) => count !== null) ? Math.max(...(seats as number[])) : Infinity;
+    return Math.max(1, Math.min(limit, biggest));
+  }, [areas, preferences]);
+  const minParty = Math.min(MIN_PARTY_SIZE, maxParty);
+
+  const dates = useMemo(
+    () =>
+      Array.from({ length: BOOKING_WINDOW_DAYS }, (_, offset) => {
+        const day = new Date();
+        day.setDate(day.getDate() + offset);
+        return toLocalISODate(day);
+      }),
+    []
+  );
+  const nextDay = dates[dates.indexOf(date) + 1] ?? null;
+
+  const timesKey = `${areaId}|${date}`;
+  const loadedTimes = areaTimes?.key === timesKey ? areaTimes : null;
+  const areaSlots = useMemo(() => {
+    const slots = (loadedTimes?.slots ?? []).filter((slot) => !refused.has(`${timesKey}|${slot.time}|`));
+    // A time held for this guest is no longer vacant, and still theirs to finish paying for.
+    const own = heldHere && !heldHere.tableId ? heldHere.slot : null;
+    return own && !slots.some((slot) => slot.id === own.id)
+      ? [...slots, own].sort((a, b) => a.time.localeCompare(b.time))
+      : slots;
+  }, [loadedTimes, heldHere, refused, timesKey]);
+  const timesLoading = slotOnly && !loadedTimes;
+  const timesError = slotOnly ? loadedTimes?.error ?? "" : "";
+  const generalTimes = useMemo(() => buildTimeSlots(preferences), [preferences]);
+  // The time already chosen when the area is picked: none where the area comes first.
+  const areaTime = areaFirst ? "" : time;
+  const offeredTimes = useMemo(() => {
+    if (slotOnly) return Array.from(new Set(areaSlots.map((slot) => slot.time)));
+    // An area picked before the time keeps the times to its own hours.
+    return openTimes(generalTimes, selectedArea && (areaFirst || onlyArea) ? [selectedArea] : areas);
+  }, [slotOnly, areaSlots, generalTimes, selectedArea, areaFirst, onlyArea, areas]);
+  const times = offeredTimes.filter((slot) => !isPastTime(date, slot));
+  const timesList = times.join();
+  const bookingSlot = slotOnly ? areaSlots.find((slot) => slot.time === time) ?? null : selectedSlot;
+  const resumesPayment = Boolean(held && bookingSlot && held.slot.id === bookingSlot.id);
 
   useEffect(() => {
     document.title = company?.name ? `${company.name} Reservations` : "Reservations";
   }, [company?.name]);
 
   useEffect(() => {
-    if (!companyIdOrSlug) {
-      setLayoutLoading(false);
-      setApiError("Missing company id.");
-      return;
-    }
-
+    if (!companyKey) return;
     const controller = new AbortController();
-    let ignore = false;
 
-    async function loadReservationConfig() {
-      setLayoutLoading(true);
-      setApiError("");
+    async function loadSettings() {
+      setLoading(true);
+      setLoadError("");
       try {
+        const options = { headers: JSON_HEADERS, signal: controller.signal };
+        const key = encodeURIComponent(companyKey);
         const [preferencesRes, layoutRes] = await Promise.all([
-          apiFetch(`${baseUrl}/public/reservations/preferences/${companyIdOrSlug}`, {
-            headers: { Accept: "application/json" },
-            signal: controller.signal,
-          }),
-          apiFetch(`${baseUrl}/public/reservations/layout/${companyIdOrSlug}`, {
-            headers: { Accept: "application/json" },
-            signal: controller.signal,
-          }),
+          apiFetch(`${baseUrl}/public/reservations/preferences/${key}`, options),
+          apiFetch(`${baseUrl}/public/reservations/layout/${key}`, options),
         ]);
-
         if (!preferencesRes.ok) throw new Error(await getResponseError(preferencesRes));
         if (!layoutRes.ok) throw new Error(await getResponseError(layoutRes));
 
         const preferencesData = (await preferencesRes.json()) as PreferencesResponse;
         const layoutData = (await layoutRes.json()) as LayoutResponse;
-        if (ignore) return;
+        if (controller.signal.aborted) return;
 
         setCompany(preferencesData.company ?? null);
         setPreferences(preferencesData.preferences ?? null);
-        setResolvedCompanyId(layoutData.companyId || preferencesData.company?.id || companyIdOrSlug);
+        setCompanyId(layoutData.companyId || preferencesData.company?.id || companyKey);
         setConfig(normalizeLayout(layoutData, preferencesData.areas));
       } catch (error) {
-        if (controller.signal.aborted || ignore) return;
-        setApiError(error instanceof Error ? error.message : "Failed to load reservation layout.");
+        if (controller.signal.aborted) return;
+        setLoadError(messageOf(error, "The reservation settings did not load."));
       } finally {
-        if (!controller.signal.aborted && !ignore) setLayoutLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
 
-    loadReservationConfig();
-    return () => {
-      ignore = true;
-      controller.abort();
-    };
-  }, [baseUrl, companyIdOrSlug]);
+    loadSettings();
+    return () => controller.abort();
+  }, [baseUrl, companyKey, loadTry]);
 
   useEffect(() => {
+    if (onlyArea && areaId !== onlyArea.id) setAreaId(onlyArea.id);
+  }, [onlyArea, areaId]);
+
+  useEffect(() => {
+    setPartySize((size) => Math.min(Math.max(size, minParty), maxParty));
+  }, [minParty, maxParty]);
+
+  // A table is only known to be free for one day, time and area.
+  useEffect(() => {
+    tableCheck.current += 1;
     setTableId("");
-    setSelectedSlot(null);
-    setSlotError("");
+    setCheckingTableId(null);
+    setTableNotice("");
   }, [date, time, areaId]);
 
-  // Reloaded each time the step opens, so a slot taken in the meantime is no longer offered.
-  const loadsAreaSlots = step === "time" && slotOnly && Boolean(resolvedCompanyId);
-  useEffect(() => {
-    if (!loadsAreaSlots) return;
+  const record = (key: string, id: string, result: ReservationSlot | "taken") =>
+    setChecks((previous) => ({ key, found: { ...(previous.key === key ? previous.found : NO_CHECKS), [id]: result } }));
 
+  // The map shows what is free as soon as it opens, and again each time the guest comes back to it.
+  const checksTables = step === "table" && Boolean(selectedArea && companyId && time) && !slotOnly;
+  useEffect(() => {
+    if (!checksTables) return;
     const controller = new AbortController();
-    async function loadAreaSlots() {
-      setAreaSlots([]);
-      setAreaSlotsError("");
-      setAreaSlotsLoading(true);
-      try {
-        const slots = await fetchVacantSlots(
-          baseUrl,
-          { companyId: resolvedCompanyId, areaId, date },
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
-        setAreaSlots(slots.sort((a, b) => a.time.localeCompare(b.time)));
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setAreaSlotsError(error instanceof Error ? error.message : "Failed to load time slots.");
-      } finally {
-        if (!controller.signal.aborted) setAreaSlotsLoading(false);
+    const key = `${areaId}|${date}|${time}`;
+    const queue = fittingTables.slice(0, MAX_TABLE_CHECKS).map((table) => table.id);
+    const lane = async () => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+        try {
+          const slots = await fetchVacantSlots(baseUrl, { companyId, areaId, date, tableId: id }, controller.signal);
+          if (controller.signal.aborted) return;
+          record(key, id, slots.find((slot) => slot.time === time) ?? "taken");
+        } catch {
+          if (controller.signal.aborted) return;
+          // Left unknown: tapping the table asks again.
+        }
       }
+    };
+    setCheckingAll(true);
+    Promise.all(Array.from({ length: TABLE_CHECK_LANES }, lane)).then(() => {
+      if (!controller.signal.aborted) setCheckingAll(false);
+    });
+    return () => {
+      controller.abort();
+      setCheckingAll(false);
+    };
+  }, [checksTables, baseUrl, companyId, areaId, date, time, fittingTables]);
+
+  // An area with a single table leaves nothing to choose: it is picked as soon as it is known to be free.
+  useEffect(() => {
+    if (step !== "table" || tableId || !selectedArea || tablesOf(selectedArea).length !== 1) return;
+    const only = fittingTables[0];
+    const check = only && found[only.id];
+    if (check && check !== "taken") setTableId(only.id);
+  }, [step, tableId, selectedArea, fittingTables, found]);
+
+  // A bigger party may no longer fit what was picked for a smaller one.
+  useEffect(() => {
+    setTableNotice("");
+    if (pickedTable && pickedTable.capacity < partySize) setTableId("");
+    if (selectedArea && !onlyArea && !areaFits(selectedArea, partySize)) {
+      setAreaId("");
+      if (areaFirst) setTime("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [partySize]);
+
+  // Nor is an area picked for one time always open at another.
+  useEffect(() => {
+    if (selectedArea && !onlyArea && areaBlock(selectedArea, partySize, areaTime)) setAreaId("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [areaTime]);
+
+  // Loaded again each time the step opens, so a time taken in the meantime is no longer offered.
+  const loadsAreaTimes = step === "time" && slotOnly && Boolean(companyId);
+  useEffect(() => {
+    if (!loadsAreaTimes) return;
+    const controller = new AbortController();
+    const key = `${areaId}|${date}`;
+    fetchVacantSlots(baseUrl, { companyId, areaId, date }, controller.signal)
+      .then((slots) => {
+        if (controller.signal.aborted) return;
+        setAreaTimes({ key, slots: [...slots].sort((a, b) => a.time.localeCompare(b.time)), error: "" });
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setAreaTimes({ key, slots: [], error: messageOf(error, "The times did not load.") });
+      });
+    return () => controller.abort();
+  }, [loadsAreaTimes, baseUrl, companyId, areaId, date, areaTimesTry]);
+
+  // A time that is no longer offered, like one that has passed, is not kept.
+  useEffect(() => {
+    if (step === "time" && time && !timesLoading && !timesError && !timesList.split(",").includes(time)) {
+      setTime("");
+    }
+  }, [step, time, timesLoading, timesError, timesList]);
+
+  useEffect(() => {
+    if (stepIndex === -1) setStep(steps[0]);
+  }, [stepIndex, steps]);
+
+  // Coming back from the payment page with the browser's back button.
+  useEffect(() => {
+    const wake = (event: PageTransitionEvent) => {
+      if (event.persisted) setSubmitting(false);
+    };
+    window.addEventListener("pageshow", wake);
+    return () => window.removeEventListener("pageshow", wake);
+  }, []);
+
+  const goTo = (next: Step) => {
+    if (next === step || submitting) return;
+    moved.current = true;
+    setNudge(null);
+    setDirection(steps.indexOf(next) > stepIndex ? 1 : -1);
+    setStep(next);
+    setSubmitError("");
+  };
+
+  const pickArea = (id: string) => {
+    if (areaFirst && id !== areaId) setTime("");
+    setAreaId(id);
+  };
+
+  const refuse = (table: TableItem, reason: string) => {
+    setTableNotice(reason);
+    setNudge((previous) => ({ id: table.id, count: (previous?.count ?? 0) + 1 }));
+  };
+
+  const pickTable = async (table: TableItem) => {
+    if (!selectedArea || !companyId || !time || checkingTableId) return;
+    if (table.capacity < partySize) {
+      refuse(table, `${table.name} seats ${table.capacity}. Pick a bigger table for your party of ${partySize}.`);
+      return;
+    }
+    const unavailable = `${table.name} isn't available at ${formatTimeLabel(time)}. Try another table.`;
+    const known = checkOf(table.id);
+    if (known === "taken") {
+      refuse(table, unavailable);
+      return;
+    }
+    setTableNotice("");
+    if (known || table.id === tableId) {
+      setTableId(table.id);
+      return;
     }
 
-    loadAreaSlots();
-    return () => controller.abort();
-  }, [loadsAreaSlots, baseUrl, resolvedCompanyId, areaId, date]);
-
-  const dateOptions = useMemo(
-    () =>
-      Array.from({ length: BOOKING_WINDOW_DAYS }, (_, index) => {
-        const next = new Date();
-        next.setDate(next.getDate() + index);
-        return toLocalISODate(next);
-      }),
-    []
-  );
-  const generalTimeOptions = useMemo(() => buildTimeSlots(preferences), [preferences]);
-  const timeOptions = slotOnly
-    ? Array.from(new Set(areaSlots.map((slot) => slot.time)))
-    : generalTimeOptions;
-  const maxPartySize = preferences?.maxPartySize ?? DEFAULT_MAX_PARTY_SIZE;
-
-  const activeStepIndex = steps.indexOf(step);
-  const selectedTable =
-    selectedArea?.items.find((item) => item.id === tableId && item.kind === "table") ??
-    null;
-  const dayIndex = new Date(`${date}T00:00:00`).getDay();
-  const selectedRate = selectedTable?.rates[dayIndex] ?? {
-    price: 0,
-    downpayment: 0,
-  };
-  const bookingSlot = slotOnly
-    ? areaSlots.find((slot) => slot.time === time) ?? null
-    : selectedSlot;
-  const guestDetailsReady = Boolean(details.name.trim() && details.phone.trim());
-
-  const goTo = (nextStep: Step) => {
-    setDirection(steps.indexOf(nextStep) > activeStepIndex ? 1 : -1);
-    setStep(nextStep);
-    // Once the page has loaded, the only error left to show is a failed submit.
-    if (resolvedCompanyId) setApiError("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  const goBack = () => {
-    const previous = steps[Math.max(0, activeStepIndex - 1)];
-    if (previous && previous !== step) goTo(previous);
-  };
-
-  const selectTable = async (nextTableId: string) => {
-    if (!selectedArea || !resolvedCompanyId || !time) return;
-    setSlotLoadingTableId(nextTableId);
-    setSlotError("");
-    setTableId("");
-    setSelectedSlot(null);
-
+    // Not heard about this one yet: ask now.
+    const check = ++tableCheck.current;
+    const key = checksKey;
+    setCheckingTableId(table.id);
     try {
       const slots = await fetchVacantSlots(baseUrl, {
-        companyId: resolvedCompanyId,
+        companyId,
         areaId: selectedArea.id,
         date,
-        tableId: nextTableId,
+        tableId: table.id,
       });
-      const matchingSlot = slots.find((slot) => slot.time === time);
-      if (!matchingSlot) {
-        const tableName =
-          selectedArea.items.find((item) => item.id === nextTableId)?.name ?? "This table";
-        setSlotError(`${tableName} is not available at ${formatTimeLabel(time)}.`);
-        return;
-      }
-
-      setTableId(nextTableId);
-      setSelectedSlot(matchingSlot);
-    } catch (error) {
-      setSlotError(error instanceof Error ? error.message : "Failed to check table availability.");
+      if (check !== tableCheck.current) return;
+      const slot = slots.find((entry) => entry.time === time);
+      record(key, table.id, slot ?? "taken");
+      if (slot) setTableId(table.id);
+      else refuse(table, unavailable);
+    } catch {
+      if (check !== tableCheck.current) return;
+      setTableNotice(`We couldn't check ${table.name}. Please try again.`);
     } finally {
-      setSlotLoadingTableId(null);
+      if (check === tableCheck.current) setCheckingTableId(null);
     }
   };
 
-  const completePayment = async () => {
+  // Someone else booked it first. The guest goes back to where another one can be picked.
+  const lostSpot = () => {
+    moved.current = true;
+    setDirection(-1);
+    const lost = selectedTable?.id ?? "";
+    setRefused((previous) => new Set(previous).add(`${checksKey}|${lost}`));
+    if (selectedTable) {
+      // The map marks it as taken and says so.
+      setTableNotice("");
+      setNudge((previous) => ({ id: lost, count: (previous?.count ?? 0) + 1 }));
+      setStep("table");
+    } else {
+      setTime("");
+      setSubmitError("That time has just been taken. Pick another one.");
+      setStep("time");
+    }
+  };
+
+  const continueFromGuest = () => {
+    const errors = guestErrors(details);
+    if (errors.name || errors.phone || errors.email) setGuestAttempt((count) => count + 1);
+    else goTo("review");
+  };
+
+  const submit = async () => {
+    if (submitting) return;
     if (!bookingSlot || !selectedArea || (!slotOnly && !selectedTable)) {
-      setApiError(
-        slotOnly
-          ? "Please select a time slot before continuing."
-          : "Please select an available table before continuing."
+      setSubmitError(
+        slotOnly ? "Please pick a time before confirming." : "Please pick an available table before confirming."
       );
       return;
     }
 
-    setPaying(true);
-    setApiError("");
+    setSubmitting(true);
+    setSubmitError("");
+    // Booked a moment ago and back from the payment page: only the payment is left.
+    if (held && held.slot.id === bookingSlot.id) {
+      window.location.assign(held.paymentLink);
+      return;
+    }
 
+    let leaving = false;
     try {
-      const payload = {
-        slotId: bookingSlot.id,
-        pax: partySize,
-        reservationNotes: details.notes.trim() || undefined,
-        customerName: details.name.trim(),
-        customerMobileNumber: details.phone.trim() || undefined,
-        customerEmail: details.email.trim() || undefined,
-        ...(selectedTable && {
-          tableId: selectedTable.id,
-          reservationPrice: selectedRate.price,
-          downpaymentAmount: selectedRate.downpayment,
-        }),
-      };
-
       const res = await apiFetch(`${baseUrl}/reservations`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(payload),
+        headers: { ...JSON_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slotId: bookingSlot.id,
+          pax: partySize,
+          reservationNotes: details.notes.trim() || undefined,
+          customerName: details.name.trim(),
+          customerMobileNumber: details.phone.trim() || undefined,
+          customerEmail: details.email.trim() || undefined,
+          ...(selectedTable && {
+            tableId: selectedTable.id,
+            reservationPrice: rate.price,
+            downpaymentAmount: rate.downpayment,
+          }),
+        }),
       });
       if (!res.ok) throw new Error(await getResponseError(res));
 
       const data = await res.json();
       const payment = data?.payment as ReservationPayment | undefined;
-      const slotId = data?.id ?? data?.slotId ?? bookingSlot.id;
+      const slotId = String(data?.id ?? data?.slotId ?? bookingSlot.id);
       const paymentLink = payment?.paymentLink ?? data?.paymentLink ?? null;
-
       setSubmittedSlotId(slotId);
-      setSubmittedPayment(payment ?? null);
 
-      if (selectedRate.downpayment > 0) {
-        if (!paymentLink) {
-          throw new Error("Payment link was not returned. Please try again.");
-        }
+      if (rate.downpayment > 0) {
+        if (!paymentLink) throw new Error("The payment page did not open. Please try again.");
+        // The guest comes back from the payment page to a page that only knows the booking.
+        rememberBooking({ slotId, companyKey, preferences: look, companyName: company?.name ?? null, date, time });
+        setHeld({ areaId: selectedArea.id, date, tableId: selectedTable?.id ?? null, slot: bookingSlot, paymentLink });
+        leaving = true;
         window.location.assign(paymentLink);
         return;
       }
 
-      goTo("success");
+      moved.current = true;
+      setDirection(1);
+      setStep("success");
+      setBurst((count) => count + 1);
     } catch (error) {
-      setApiError(error instanceof Error ? error.message : "Failed to submit reservation.");
+      const message = messageOf(error, "The reservation did not go through. Please try again.");
+      if (/not available|already booked/i.test(message)) lostSpot();
+      else setSubmitError(message);
     } finally {
-      setPaying(false);
+      if (!leaving) setSubmitting(false);
     }
   };
 
-  const stepTitle = {
-    date: "Pick your date",
-    time: "Pick a time",
-    area: "Choose your zone",
-    table: "Tap your table",
-    tableDetails: "Table details",
-    guest: "Almost there",
-    payment: slotOnly ? "Confirm your reservation" : "Secure your spot",
-    success: "You are booked",
-  }[step];
+  const restart = () => {
+    moved.current = true;
+    setDirection(-1);
+    setStep("date");
+    setTime("");
+    if (!onlyArea) setAreaId("");
+    setSubmittedSlotId(null);
+    setAreaTimes(null);
+    setGuestAttempt(0);
+    setBurst(0);
+    setDetails((current) => ({ ...current, notes: "" }));
+  };
 
-  const footerCta:
-    | { label: string; disabled?: boolean; loading?: boolean; onPress: () => void }
-    | null = (() => {
+  const cta = ((): { label: string; disabled?: boolean; loading?: boolean; onPress?: () => void } | null => {
     if (step === "success") return null;
-    if (step === "payment") {
+    if (step === "review") {
+      const pays = rate.downpayment > 0;
       return {
-        label:
-          selectedRate.downpayment > 0
-            ? `Pay ${formatMoney(selectedRate.downpayment)}`
-            : slotOnly
-              ? "Confirm reservation"
-              : "Confirm booking",
-        loading: paying,
-        disabled: paying,
-        onPress: completePayment,
+        label: submitting
+          ? pays ? "Taking you to payment…" : "Booking your table…"
+          : resumesPayment
+            ? "Continue to payment"
+            : pays ? `Pay ${formatMoney(rate.downpayment)} & reserve` : "Confirm reservation",
+        loading: submitting,
+        onPress: submit,
       };
     }
 
-    const next = steps[activeStepIndex + 1];
-    const blocked: Partial<Record<Step, boolean>> = {
-      date: layoutLoading, // the step order depends on the loaded areas
-      time: slotOnly ? !bookingSlot : !time,
-      area: !selectedArea,
-      table: !tableId || !selectedSlot || Boolean(slotLoadingTableId),
-      tableDetails: !selectedTable,
-      guest: !guestDetailsReady,
-    };
-    return {
-      label:
-        next === "payment" && slotOnly
-          ? "Review reservation"
-          : NEXT_STEP_LABELS[next] ?? "Continue",
-      disabled: blocked[step],
-      onPress: () => goTo(next),
-    };
+    const next = steps[stepIndex + 1];
+    const onward = { label: LEADS_TO[next] ?? "Continue", onPress: () => goTo(next) };
+    if (step === "time") {
+      return time && (!slotOnly || bookingSlot) ? onward : { label: "Pick a time to continue", disabled: true };
+    }
+    if (step === "area") return selectedArea ? onward : { label: "Pick an area to continue", disabled: true };
+    if (step === "table") {
+      if (checkingTableId) return { label: "Checking the table…", loading: true };
+      if (selectedTable) return onward;
+      // Nothing left to tap: the way out is the choice made just before the map.
+      if (soldOut) {
+        const wayOut = steps[stepIndex - 1] === "area" ? "area" : "time";
+        return { label: wayOut === "area" ? "Pick another area" : "Pick another time", onPress: () => goTo(wayOut) };
+      }
+      return { label: "Tap a table to continue", disabled: true };
+    }
+    if (step === "guest") return { label: "Review booking", onPress: continueFromGuest };
+    return onward;
   })();
 
-  return (
-    <div className="min-h-screen bg-[#f6fbfb] text-slate-950">
-      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col overflow-hidden">
-        <header className="sticky top-0 z-40 border-b border-white/70 bg-[#f6fbfb]/90 px-4 pb-3 pt-4 backdrop-blur-xl">
-          <div className="flex items-center justify-between">
+  // What was picked on earlier steps. Each one leads back to its step.
+  const chips: SummaryChip[] = [];
+  if (stepIndex > 0 && step !== "review" && step !== "success") {
+    const passed = (entry: Step) => steps.includes(entry) && steps.indexOf(entry) < stepIndex;
+    chips.push(
+      { key: "date", step: "date", icon: CalendarDays, label: formatDateLabel(date), hint: "Change the day" },
+      { key: "party", step: "date", icon: Users, label: pluralize(partySize, "guest"), hint: "Change the party size" }
+    );
+    if (time && passed("time")) {
+      chips.push({ key: "time", step: "time", icon: Clock3, label: formatTimeLabel(time), hint: "Change the time" });
+    }
+    if (selectedArea && passed("area")) {
+      chips.push({ key: "area", step: "area", icon: MapPin, label: selectedArea.name, hint: "Change the area" });
+    }
+    if (selectedTable && passed("table")) {
+      chips.push({ key: "table", step: "table", icon: Armchair, label: selectedTable.name, hint: "Change the table" });
+    }
+  }
+
+  const heads: Record<Exclude<Step, "success">, { title: string; sub?: string }> = {
+    date: { title: "Let's get you a table" },
+    time: { title: "What time works?", sub: "Pick the time you'd like to arrive." },
+    area: { title: "Where would you like to sit?", sub: "Pick the spot that suits your mood." },
+    table: {
+      title: "Pick your table",
+      sub: !time
+        ? undefined
+        : pendingTableIds.size
+          ? `Checking what's free at ${formatTimeLabel(time)}…`
+          : soldOut
+            ? `Every table here is taken at ${formatTimeLabel(time)}.`
+            : selectedTable && selectedArea && tablesOf(selectedArea).length === 1
+              ? `The one table here is free at ${formatTimeLabel(time)}.`
+              : `Here's what's free at ${formatTimeLabel(time)}. Tap a table to pick it.`,
+    },
+    guest: { title: "Who's the table for?", sub: "A few details so we can put the table under your name." },
+    review: { title: "One last look", sub: "All good? Then let's make it official." },
+  };
+
+  const companyName = company?.name?.trim() || null;
+  const lastStep = steps.length - 1; // the success screen is not counted as a step
+
+  // What the table map has to say, kept in view above the main button.
+  const tableWord =
+    step !== "table" || !time
+      ? ""
+      : soldOut
+        ? steps[stepIndex - 1] === "area"
+          ? `Nothing here is free at ${formatTimeLabel(time)}. Another area might have a table.`
+          : `Nothing here is free at ${formatTimeLabel(time)}. Another time might work.`
+        : tableNotice || (lostTable ? `${lostTable.name} has just been taken. Pick another table.` : "");
+
+  let screen: JSX.Element;
+  if (!companyKey) {
+    screen = (
+      <Aside>
+        <StateScreen
+          title="This link is missing a restaurant"
+          copy="Ask the restaurant for their reservation link and open that one."
+        />
+      </Aside>
+    );
+  } else if (loading || !ready) {
+    screen = (
+      <Aside>
+        <Loader />
+      </Aside>
+    );
+  } else if (loadError) {
+    screen = (
+      <Aside>
+        <StateScreen
+          title="We couldn't open the booking page"
+          copy="Check the link and your connection, then give it another go."
+        >
+          <button type="button" className="reserve-secondary" onClick={() => setLoadTry((count) => count + 1)}>
+            <RefreshCw size={18} aria-hidden />
+            Try again
+          </button>
+          <small className="reserve-muted">{loadError}</small>
+        </StateScreen>
+      </Aside>
+    );
+  } else if (!areas.length) {
+    screen = (
+      <Aside>
+        <StateScreen
+          title="Reservations aren't open yet"
+          copy={`${companyName ?? "This restaurant"} hasn't opened online booking yet. Check back soon!`}
+        />
+      </Aside>
+    );
+  } else {
+    screen = (
+      <>
+        {stepIndex > 0 && step !== "success" && (
+          <motion.header
+            className="reserve-top"
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22 }}
+          >
             <button
               type="button"
-              onClick={goBack}
-              disabled={step === "date" || step === "success"}
-              className={cn(
-                "flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white shadow-sm transition",
-                (step === "date" || step === "success") && "pointer-events-none opacity-0"
-              )}
+              className="reserve-icon"
+              aria-label="Back"
+              disabled={submitting}
+              onClick={() => goTo(steps[stepIndex - 1])}
             >
-              <ArrowLeft size={18} />
+              <ArrowLeft size={20} aria-hidden />
             </button>
-            <div className="rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-emerald-700 shadow-sm">
-              Reserve
+            <div
+              className="reserve-progress"
+              role="progressbar"
+              aria-label="Booking progress"
+              aria-valuemin={1}
+              aria-valuemax={lastStep}
+              aria-valuenow={stepIndex + 1}
+              aria-valuetext={`Step ${stepIndex + 1} of ${lastStep}`}
+            >
+              <motion.span
+                className="reserve-progress-fill"
+                initial={false}
+                animate={{ width: `${((stepIndex + 1) / lastStep) * 100}%` }}
+                transition={{ type: "spring", stiffness: 240, damping: 26 }}
+              >
+                <i key={step} className="reserve-progress-knob" />
+              </motion.span>
             </div>
-            <div className="h-10 w-10" />
-          </div>
+            <span className="reserve-count" aria-hidden>
+              {stepIndex + 1}/{lastStep}
+            </span>
+          </motion.header>
+        )}
 
-          {SHOW_PROGRESS && step !== "success" && (
-            <div className="mt-4">
-              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>Step {activeStepIndex + 1} of {steps.length - 1}</span>
-                <span>{Math.round(((activeStepIndex + 1) / (steps.length - 1)) * 100)}%</span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
-                <motion.div
-                  className="h-full rounded-full bg-emerald-500"
-                  animate={{ width: `${((activeStepIndex + 1) / (steps.length - 1)) * 100}%` }}
-                  transition={{ type: "spring", stiffness: 260, damping: 28 }}
-                />
-              </div>
-            </div>
-          )}
-        </header>
-
-        <main className="flex-1 px-4 pb-28 pt-5">
-          {layoutLoading && (
-            <div className="mb-4">
-              <EmptyState title="Loading reservation map" copy="Fetching live table availability." />
-            </div>
-          )}
-          {apiError && (
-            <div className="mb-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
-              {apiError}
-            </div>
-          )}
-          <AnimatePresence mode="wait" custom={direction}>
-            <motion.section
+        <main className="reserve-main">
+          <AnimatePresence
+            mode="wait"
+            custom={direction}
+            initial={false}
+            onExitComplete={() => window.scrollTo(0, 0)}
+          >
+            <motion.div
               key={step}
               custom={direction}
-              initial={{ opacity: 0, x: direction > 0 ? 36 : -36, scale: 0.98 }}
-              animate={slide.animate}
-              exit={{ opacity: 0, x: direction > 0 ? -36 : 36, scale: 0.98 }}
-              transition={slide.transition}
-              className="min-h-[70vh]"
+              variants={SLIDE}
+              initial="enter"
+              animate="center"
+              exit="exit"
             >
-              <HeroHeader
-                title={stepTitle}
-                copy={
-                  areaFirst
-                    ? company?.name
-                      ? `Reserve at ${company.name}.`
-                      : "Choose your date, area, and time."
-                    : "Smooth, visual, and quick. Pick the exact spot you want."
-                }
-              />
-
               {step === "date" && (
-                <DateStep
-                  date={date}
-                  dates={dateOptions}
-                  partySize={partySize}
-                  maxPartySize={maxPartySize}
-                  onDate={setDate}
-                  onPartySize={setPartySize}
-                />
+                <div className="reserve-hero">
+                  <MenuBrand name={companyName ?? "Reservations"} logo={brand.logo} cover={brand.cover}>
+                    <p className="reserve-hero-tag">
+                      <CalendarHeart size={15} aria-hidden />
+                      Table reservations
+                    </p>
+                    {company?.address?.trim() && (
+                      <p className="reserve-hero-address">
+                        <MapPin size={14} aria-hidden />
+                        {company.address.trim()}
+                      </p>
+                    )}
+                  </MenuBrand>
+                </div>
               )}
 
-              {step === "time" && (
-                <TimeStep
-                  date={date}
-                  time={time}
-                  times={timeOptions}
-                  loading={slotOnly && areaSlotsLoading}
-                  error={slotOnly ? areaSlotsError : ""}
-                  onTime={setTime}
-                />
-              )}
+              <section className={cx("reserve-step", step === "success" && "reserve-celebrate")}>
+                {step === "date" && unfinished && (
+                  <a
+                    className="reserve-resume"
+                    href={`/reservations/confirmation/${encodeURIComponent(unfinished.slotId)}`}
+                  >
+                    <i>
+                      <Hourglass size={20} aria-hidden />
+                    </i>
+                    <span>
+                      <strong>Finish your booking</strong>
+                      <small>
+                        {formatDateLabel(unfinished.date)} at {formatTimeLabel(unfinished.time)} is waiting for its
+                        down payment.
+                      </small>
+                    </span>
+                    <ArrowRight size={18} aria-hidden />
+                  </a>
+                )}
+                {step !== "success" && (
+                  <StepHead {...heads[step]} level={step === "date" ? 2 : 1} focus={moved.current}>
+                    <SummaryChips chips={chips} onEdit={goTo} />
+                  </StepHead>
+                )}
 
-              {step === "area" && (
-                <AreaStep
-                  areas={areas}
-                  floorplan={floorplan}
-                  areaId={areaId}
-                  loading={layoutLoading}
-                  onArea={(id) => {
-                    if (areaFirst && id !== areaId) setTime("");
-                    setAreaId(id);
-                    setTableId("");
-                  }}
-                />
-              )}
+                {step === "date" && (
+                  <DateStep
+                    date={date}
+                    dates={dates}
+                    partySize={partySize}
+                    minParty={minParty}
+                    maxParty={maxParty}
+                    onDate={setDate}
+                    onPartySize={setPartySize}
+                  />
+                )}
 
-              {step === "table" && (
-                <TableStep
-                  area={selectedArea}
-                  tableId={tableId}
-                  partySize={partySize}
-                  loadingTableId={slotLoadingTableId}
-                  slotError={slotError}
-                  onTable={selectTable}
-                />
-              )}
+                {step === "time" && (
+                  <TimeStep
+                    time={time}
+                    times={times}
+                    loading={timesLoading}
+                    error={timesError}
+                    today={date === todayISO}
+                    nextDay={nextDay}
+                    onTime={(next) => {
+                      setTime(next);
+                      setSubmitError("");
+                    }}
+                    onRetry={() => {
+                      setAreaTimes(null);
+                      setAreaTimesTry((count) => count + 1);
+                    }}
+                    onNextDay={() => nextDay && setDate(nextDay)}
+                    onChangeDay={() => goTo("date")}
+                  />
+                )}
 
-              {step === "tableDetails" && selectedTable && (
-                <TableDetailsStep
-                  table={selectedTable}
-                  date={date}
-                  time={time}
-                  partySize={partySize}
-                  rate={selectedRate}
-                />
-              )}
+                {step === "area" && (
+                  <AreaStep
+                    areas={areas}
+                    floorplan={floorplan}
+                    areaId={areaId}
+                    partySize={partySize}
+                    time={areaTime}
+                    onArea={pickArea}
+                  />
+                )}
 
-              {step === "guest" && (
-                <GuestStep
-                  details={details}
-                  onDetails={setDetails}
-                />
-              )}
+                {step === "table" && selectedArea && (
+                  <TableStep
+                    area={selectedArea}
+                    time={time}
+                    partySize={partySize}
+                    table={selectedTable}
+                    rate={rate}
+                    checkingTableId={checkingTableId}
+                    takenTableIds={takenTableIds}
+                    pendingTableIds={pendingTableIds}
+                    nudge={nudge}
+                    onTable={pickTable}
+                  />
+                )}
 
-              {step === "payment" && selectedArea && (
-                <PaymentStep
-                  date={date}
-                  time={time}
-                  area={selectedArea}
-                  table={selectedTable}
-                  partySize={partySize}
-                  details={details}
-                  rate={selectedRate}
-                  payment={submittedPayment}
-                  preConfirmationNotes={preferences?.preConfirmationNotes}
-                />
-              )}
+                {step === "guest" && (
+                  <GuestStep
+                    details={details}
+                    attempt={guestAttempt}
+                    onDetails={setDetails}
+                    onSubmit={continueFromGuest}
+                  />
+                )}
 
-              {step === "success" && selectedArea && (
-                <SuccessStep
-                  area={selectedArea}
-                  table={selectedTable}
-                  date={date}
-                  time={time}
-                  partySize={partySize}
-                  details={details}
-                  rate={selectedRate}
-                  submittedSlotId={submittedSlotId}
-                  onRestart={() => {
-                    setDirection(-1);
-                    setStep("date");
-                    setTime("");
-                    setAreaId("");
-                    setTableId("");
-                    setSelectedSlot(null);
-                    setSubmittedSlotId(null);
-                    setSubmittedPayment(null);
-                    setDetails({ name: "", phone: "", email: "", notes: "" });
-                  }}
-                />
-              )}
-            </motion.section>
+                {step === "review" && selectedArea && (
+                  <ReviewStep
+                    company={companyName}
+                    date={date}
+                    time={time}
+                    partySize={partySize}
+                    area={selectedArea}
+                    table={selectedTable}
+                    details={details}
+                    rate={rate}
+                    held={resumesPayment}
+                    notes={preferences?.preConfirmationNotes}
+                    onEdit={goTo}
+                  />
+                )}
+
+                {step === "success" && selectedArea && (
+                  <SuccessStep
+                    company={companyName}
+                    date={date}
+                    time={time}
+                    partySize={partySize}
+                    area={selectedArea}
+                    table={selectedTable}
+                    details={details}
+                    slotId={submittedSlotId}
+                    notes={preferences?.postConfirmationNotes}
+                    onRestart={restart}
+                  />
+                )}
+              </section>
+            </motion.div>
           </AnimatePresence>
         </main>
 
-        {footerCta && <StickyCta {...footerCta} />}
-      </div>
-    </div>
+        {cta ? (
+          <ReserveCta {...cta}>
+            {submitError && (
+              <div className="reserve-alert" role="alert">
+                <AlertCircle size={18} aria-hidden />
+                <p>{submitError}</p>
+              </div>
+            )}
+            {tableWord && (
+              <div key={`${tableWord}${nudge?.count}`} className="reserve-alert" role="status">
+                <Info size={18} aria-hidden />
+                <p>{tableWord}</p>
+              </div>
+            )}
+            {step === "table" && !tableWord && selectedTable && (
+              <p key={selectedTable.id} className="reserve-picked" role="status">
+                <i>
+                  <Check size={14} strokeWidth={3.2} aria-hidden />
+                </i>
+                <span>
+                  {heldTableId === selectedTable.id
+                    ? `${selectedTable.name} is held for you`
+                    : `${selectedTable.name} is free · seats ${selectedTable.capacity}`}
+                  {rate.downpayment > 0 && ` · ${formatMoney(rate.downpayment)} down payment`}
+                </span>
+              </p>
+            )}
+          </ReserveCta>
+        ) : (
+          <footer className="reserve-foot">
+            <PoweredByOrda />
+          </footer>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <ReserveFrame brand={brand}>
+      <Confetti burst={burst} />
+      {screen}
+    </ReserveFrame>
   );
 }
 
-function ReservationConfirmationScreen({
-  baseUrl,
-  slotId,
-}: {
+// A screen that stands in for the booking steps: loading, a broken link, nothing to book.
+function Aside({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <main className="reserve-main">{children}</main>
+      <footer className="reserve-foot">
+        <PoweredByOrda />
+      </footer>
+    </>
+  );
+}
+
+type ConfirmationProps = {
   baseUrl: string;
   slotId: string;
-}) {
+  /** The restaurant named in the page address, if any. */
+  routeCompanyKey: string;
+};
+
+// Where the guest lands after paying a down payment.
+function ReservationConfirmation({ baseUrl, slotId, routeCompanyKey }: ConfirmationProps) {
+  const recalled = useMemo(() => recallBooking(slotId), [slotId]);
+  const companyKey = recalled?.companyKey || routeCompanyKey;
+  const { brand } = useReserveBrand({
+    baseUrl,
+    companyKey,
+    configDone: true,
+    initial: recalled?.preferences ?? null,
+  });
+
   const [confirmation, setConfirmation] = useState<ConfirmationResponse | null>(null);
   const [payment, setPayment] = useState<ReservationPayment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    document.title = recalled?.companyName ? `${recalled.companyName} Reservations` : "Your reservation";
+  }, [recalled?.companyName]);
 
   useEffect(() => {
     let ignore = false;
-    let timeoutId: number | undefined;
-    let attempts = 0;
+    let timer: number | undefined;
+    let polls = 0;
 
     const load = async () => {
       try {
         setError("");
         const [confirmationRes, paymentRes] = await Promise.all([
-          apiFetch(`${baseUrl}/public/reservations/confirmation/${slotId}`, {
-            headers: { Accept: "application/json" },
-          }),
-          apiFetch(`${baseUrl}/public/reservations/${slotId}/payment`, {
-            headers: { Accept: "application/json" },
-          }),
+          apiFetch(`${baseUrl}/public/reservations/confirmation/${slotId}`, { headers: JSON_HEADERS }),
+          apiFetch(`${baseUrl}/public/reservations/${slotId}/payment`, { headers: JSON_HEADERS }),
         ]);
+        // A booking that is gone is not offered again on the booking page.
+        if ([400, 404].includes(confirmationRes.status)) settleBooking(slotId);
         if (!confirmationRes.ok) throw new Error(await getResponseError(confirmationRes));
         if (!paymentRes.ok) throw new Error(await getResponseError(paymentRes));
 
@@ -1022,933 +1068,146 @@ function ReservationConfirmationScreen({
         setPayment(paymentData?.payment ?? null);
         setLoading(false);
 
+        // The payment provider confirms a little after the guest is sent back here.
         const status = paymentData?.payment?.status;
-        if (status !== "paid" && status !== "failed" && attempts < 30) {
-          attempts += 1;
-          timeoutId = window.setTimeout(load, attempts < 10 ? 3000 : 10000);
+        if (status === "paid" || !paymentData?.payment) settleBooking(slotId);
+        if (status !== "paid" && status !== "failed" && polls < 30) {
+          polls += 1;
+          timer = window.setTimeout(load, polls < 10 ? 3000 : 10000);
         }
       } catch (err) {
         if (ignore) return;
-        setError(err instanceof Error ? err.message : "Failed to load reservation confirmation.");
+        setError(messageOf(err, "The reservation did not load."));
         setLoading(false);
       }
     };
 
+    setLoading(true);
     load();
     return () => {
       ignore = true;
-      if (timeoutId) window.clearTimeout(timeoutId);
+      if (timer) window.clearTimeout(timer);
     };
-  }, [baseUrl, slotId]);
+  }, [baseUrl, slotId, attempt]);
 
   const status = payment?.status ?? null;
-  const paid = status === "paid" || status === null;
   const failed = status === "failed";
-  const pending = Boolean(status && !paid && !failed);
+  const booked = status === "paid" || status === null;
+  const pending = !booked && !failed;
+  const celebrate = Boolean(confirmation) && !loading && booked;
+  const name = firstName(confirmation?.customerName ?? "");
+  const amount = Number(payment?.amount) || 0;
 
-  return (
-    <div className="min-h-screen bg-[#f6fbfb] text-slate-950">
-      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-4 pb-8 pt-6">
-        <div className="mb-8 flex items-center justify-center">
-          <div className="rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-emerald-700 shadow-sm">
-            Reserve
-          </div>
-        </div>
-
-        <div className="flex flex-1 flex-col justify-center">
-          <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: "spring", stiffness: 240, damping: 16 }}
-            className={cn(
-              "mx-auto mb-6 flex h-24 w-24 items-center justify-center rounded-full text-white shadow-2xl",
-              failed
-                ? "bg-rose-500 shadow-rose-200"
-                : pending || loading
-                ? "bg-cyan-500 shadow-cyan-200"
-                : "bg-emerald-500 shadow-emerald-200"
-            )}
-          >
-            {failed || pending || loading ? <CreditCard size={48} /> : <CheckCircle2 size={52} />}
-          </motion.div>
-
-          <div className="text-center">
-            <h1 className="text-4xl font-black tracking-tight">
-              {loading
-                ? "Checking payment"
-                : failed
-                ? "Payment failed"
-                : pending
-                ? "Payment pending"
-                : "You are booked"}
-            </h1>
-            <p className="mx-auto mt-3 max-w-xs text-sm leading-6 text-slate-500">
-              {pending
-                ? "We are waiting for PayMongo to confirm your down payment."
-                : failed
-                ? "Your reservation was received, but the payment did not complete."
-                : "Your reservation details are confirmed."}
-            </p>
-          </div>
-
-          {error && (
-            <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
-              {error}
-            </div>
-          )}
-
-          {confirmation && (
-            <div className="mt-8 rounded-[2rem] bg-white p-5 shadow-xl shadow-emerald-900/5">
-              <SummaryStrip
-                rows={[
-                  ["Area", confirmation.area?.name ?? "-"],
-                  ["Date", confirmation.date ? formatDateLabel(confirmation.date) : "-"],
-                  ["Time", confirmation.time ? formatTimeLabel(confirmation.time) : "-"],
-                  ["Guest", confirmation.customerName ?? "-"],
-                  [
-                    "Payment",
-                    payment?.amount ? `${formatMoney(payment.amount)} · ${payment.status ?? "pending"}` : "No down payment",
-                  ],
-                ]}
-              />
-            </div>
-          )}
-
-          {payment?.paymentLink && status !== "paid" && (
-            <Button
-              className="mt-6 h-14 rounded-2xl bg-slate-950 text-base font-black text-white"
-              onPress={() => window.location.assign(payment.paymentLink!)}
-            >
-              Resume payment
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function HeroHeader({ title, copy }: { title: string; copy: string }) {
-  return (
-    <div className="mb-5">
-      <h1 className="text-3xl font-black tracking-tight text-slate-950">{title}</h1>
-      <p className="mt-2 text-sm leading-6 text-slate-500">{copy}</p>
-    </div>
-  );
-}
-
-function DateStep({
-  date,
-  dates,
-  partySize,
-  maxPartySize,
-  onDate,
-  onPartySize,
-}: {
-  date: string;
-  dates: string[];
-  partySize: number;
-  maxPartySize: number;
-  onDate: (date: string) => void;
-  onPartySize: (count: number) => void;
-}) {
-  return (
-    <div className="space-y-5">
-      <GlassPanel icon={<CalendarDays size={18} />} title="When are you coming?">
-        <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-2">
-          {dates.map((option) => {
-            const active = option === date;
-            const day = new Date(`${option}T00:00:00`).getDate();
-            return (
-              <button
-                key={option}
-                type="button"
-                onClick={() => onDate(option)}
-                className={cn(
-                  "min-w-[5.4rem] rounded-3xl border p-3 text-left shadow-sm transition",
-                  active
-                    ? "border-emerald-400 bg-emerald-500 text-white shadow-emerald-200"
-                    : "border-white bg-white text-slate-700"
-                )}
-              >
-                <div className="text-xs font-bold uppercase opacity-75">
-                  {formatDateLabel(option).split(",")[0]}
-                </div>
-                <div className="mt-1 text-2xl font-black">{day}</div>
-                <div className="text-xs font-semibold opacity-75">
-                  {formatDateLabel(option).split(" ").slice(1).join(" ")}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </GlassPanel>
-
-      <GlassPanel icon={<Users size={18} />} title="How many guests?">
-        <div className="grid grid-cols-5 gap-2">
-          {Array.from({ length: Math.max(1, maxPartySize - 1) }, (_, index) => index + 2).map((count) => (
-            <button
-              key={count}
-              type="button"
-              onClick={() => onPartySize(count)}
-              className={cn(
-                "rounded-2xl border py-3 text-sm font-black transition",
-                count === partySize
-                  ? "border-slate-950 bg-slate-950 text-white"
-                  : "border-slate-200 bg-white text-slate-700"
-              )}
-            >
-              {count}
-            </button>
-          ))}
-        </div>
-      </GlassPanel>
-    </div>
-  );
-}
-
-function TimeStep({
-  date,
-  time,
-  times,
-  loading,
-  error,
-  onTime,
-}: {
-  date: string;
-  time: string;
-  times: string[];
-  loading: boolean;
-  error: string;
-  onTime: (time: string) => void;
-}) {
-  return (
-    <div className="space-y-5">
-      <GlassPanel icon={<Clock3 size={18} />} title={formatDateLabel(date)}>
-        {loading ? (
-          <EmptyState title="Loading times" copy="Checking what is still available." />
-        ) : error ? (
-          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
-            {error}
-          </div>
-        ) : times.length === 0 ? (
-          <EmptyState title="No times available" copy="Try another date or area." />
-        ) : (
-          <div className="grid grid-cols-3 gap-3">
-            {times.map((slot) => {
-              const active = slot === time;
-              return (
-                <button
-                  key={slot}
-                  type="button"
-                  onClick={() => onTime(slot)}
-                  className={cn(
-                    "rounded-2xl border px-2 py-4 text-sm font-black shadow-sm transition active:scale-95",
-                    active
-                      ? "border-cyan-400 bg-cyan-500 text-white shadow-cyan-100"
-                      : "border-white bg-white text-slate-700"
-                  )}
-                >
-                  {formatTimeLabel(slot)}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </GlassPanel>
-    </div>
-  );
-}
-
-function AreaStep({
-  areas,
-  floorplan,
-  areaId,
-  loading,
-  onArea,
-}: {
-  areas: Area[];
-  floorplan: FloorplanLayout;
-  areaId: string;
-  loading: boolean;
-  onArea: (id: string) => void;
-}) {
-  // Areas that were never placed on the floorplan still have to be bookable.
-  const mappedAreaIds = new Set(floorplan.items.map((item) => item.areaId));
-  const hasFloorplan = areas.some((area) => mappedAreaIds.has(area.id));
-
-  return (
-    <div className="space-y-5">
-      <GlassPanel
-        icon={<MapPinned size={18} />}
-        title={hasFloorplan ? "Tap an area on the floorplan" : "Tap an area"}
+  let screen: JSX.Element;
+  if (loading && !confirmation) {
+    screen = <StateScreen thinking title="Checking your booking…" />;
+  } else if (!confirmation) {
+    screen = (
+      <StateScreen
+        title="We couldn't load your booking"
+        copy="Check your connection and give it another go."
       >
-        <div className="space-y-4">
-          {hasFloorplan && (
-            <FloorplanPreview
-              areas={areas}
-              floorplan={floorplan}
-              selectedAreaId={areaId}
-              onArea={onArea}
-            />
-          )}
-          <div className="grid grid-cols-2 gap-3 empty:hidden">
-            {areas.map((area, index) =>
-              mappedAreaIds.has(area.id) ? null : (
-                <AreaCard
-                  key={area.id}
-                  area={area}
-                  color={PALETTE[index % PALETTE.length]}
-                  active={area.id === areaId}
-                  onClick={() => onArea(area.id)}
-                />
-              )
-            )}
-          </div>
-          {!areas.length && !loading && (
-            <EmptyState title="No areas yet" copy="No areas have been published for booking." />
-          )}
-        </div>
-      </GlassPanel>
-
-      <SelectedPill>
-        {areas.find((area) => area.id === areaId)?.name ?? "No area selected"}
-      </SelectedPill>
-    </div>
-  );
-}
-
-function TableStep({
-  area,
-  tableId,
-  partySize,
-  loadingTableId,
-  slotError,
-  onTable,
-}: {
-  area: Area | null;
-  tableId: string;
-  partySize: number;
-  loadingTableId: string | null;
-  slotError: string;
-  onTable: (id: string) => void;
-}) {
-  return (
-    <div className="space-y-5">
-      <GlassPanel
-        icon={<MapPinned size={18} />}
-        title={area ? area.name : "Select an area first"}
-      >
-        {area ? (
-          <TableMapPreview
-            area={area}
-            selectedTableId={tableId}
-            partySize={partySize}
-            loadingTableId={loadingTableId}
-            onTable={onTable}
-          />
-        ) : (
-          <EmptyState title="No area selected" copy="Go back and pick a zone first." />
+        <button type="button" className="reserve-secondary" onClick={() => setAttempt((count) => count + 1)}>
+          <RefreshCw size={18} aria-hidden />
+          Try again
+        </button>
+        {companyKey && (
+          <a className="reserve-link" href={`/reservations/${encodeURIComponent(companyKey)}`}>
+            Make a new reservation
+          </a>
         )}
-      </GlassPanel>
-
-      {slotError && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
-          {slotError}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TableDetailsStep({
-  table,
-  date,
-  time,
-  partySize,
-  rate,
-}: {
-  table: TableItem;
-  date: string;
-  time: string;
-  partySize: number;
-  rate: DayRate;
-}) {
-  return (
-    <div className="space-y-5">
-      <div className="overflow-hidden rounded-[2rem] bg-white shadow-xl shadow-emerald-900/5">
-        {table.picture ? (
-          <img src={table.picture} alt={table.name} className="h-56 w-full object-cover" />
-        ) : (
-          <div className="flex h-56 items-center justify-center bg-gradient-to-br from-emerald-100 to-cyan-100 text-emerald-700">
-            <Sparkles size={42} />
-          </div>
-        )}
-        <div className="p-5">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-2xl font-black">{table.name}</h2>
-              <p className="mt-1 text-sm text-slate-500">
-                {formatDateLabel(date)} at {formatTimeLabel(time)} for {partySize}
-              </p>
-            </div>
-            <div className="rounded-2xl bg-slate-950 px-3 py-2 text-center text-white">
-              <div className="text-lg font-black">{table.capacity}</div>
-              <div className="text-[10px] font-bold uppercase tracking-wide opacity-70">
-                Seats
-              </div>
-            </div>
-          </div>
-
-          {table.description ? (
-            <p className="mt-4 text-sm leading-6 text-slate-600">{table.description}</p>
-          ) : (
-            <p className="mt-4 text-sm leading-6 text-slate-600">
-              This table is available for your selected slot. Lock it in with a
-              small down payment.
-            </p>
-          )}
-
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <MoneyCard label="Reservation" value={formatMoney(rate.price)} />
-            <MoneyCard label="Down payment" value={formatMoney(rate.downpayment)} />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function GuestStep({
-  details,
-  onDetails,
-}: {
-  details: CustomerDetails;
-  onDetails: (details: CustomerDetails) => void;
-}) {
-  return (
-    <div className="space-y-4">
-      <GlassPanel icon={<User size={18} />} title="Your details">
-        <div className="space-y-3">
-          <Input
-            label="Full name"
-            value={details.name}
-            onValueChange={(name) => onDetails({ ...details, name })}
-            autoFocus
-          />
-          <Input
-            label="Mobile number"
-            type="tel"
-            value={details.phone}
-            onValueChange={(phone) => onDetails({ ...details, phone })}
-          />
-          <Input
-            label="Email"
-            type="email"
-            value={details.email}
-            onValueChange={(email) => onDetails({ ...details, email })}
-          />
-          <Textarea
-            label="Notes"
-            minRows={4}
-            value={details.notes}
-            onValueChange={(notes) => onDetails({ ...details, notes })}
-          />
-        </div>
-      </GlassPanel>
-    </div>
-  );
-}
-
-function PaymentStep({
-  date,
-  time,
-  area,
-  table,
-  partySize,
-  details,
-  rate,
-  payment,
-  preConfirmationNotes,
-}: {
-  date: string;
-  time: string;
-  area: Area;
-  table: TableItem | null;
-  partySize: number;
-  details: CustomerDetails;
-  rate: DayRate;
-  payment: ReservationPayment | null;
-  preConfirmationNotes?: string | null;
-}) {
-  const pleaseNote = preConfirmationNotes ? (
-    <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-900">
-      <div className="font-black">Please note</div>
-      <p className="mt-1 whitespace-pre-wrap leading-6">{preConfirmationNotes}</p>
-    </div>
-  ) : null;
-
-  if (!table) {
-    return (
-      <div className="space-y-5">
-        {pleaseNote}
-        <div className="overflow-hidden rounded-[2rem] bg-white shadow-xl shadow-emerald-900/5">
-          {area.photoUrl && (
-            <img src={area.photoUrl} alt={area.name} className="h-48 w-full object-cover" />
-          )}
-          <div className="p-5">
-            <SummaryStrip
-              rows={[
-                ["Area", area.name],
-                ["Date", formatDateLabel(date)],
-                ["Time", formatTimeLabel(time)],
-                ["Guests", String(partySize)],
-                ["Name", details.name],
-                ["Mobile", details.phone],
-                ["Email", details.email],
-                ["Notes", details.notes],
-              ]}
-            />
-          </div>
-        </div>
-      </div>
+        {error && <small className="reserve-muted">{error}</small>}
+      </StateScreen>
     );
-  }
-
-  return (
-    <div className="space-y-5">
-      {pleaseNote}
-      <div className="rounded-[2rem] bg-slate-950 p-5 text-white shadow-2xl shadow-slate-900/20">
-        <div className="mb-8 flex items-center justify-between">
-          <div className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-300">
-            Down payment
+  } else {
+    screen = (
+      <section className={cx("reserve-step", celebrate && "reserve-celebrate")}>
+        <header className="reserve-cheer">
+          <div className="reserve-status-icon" data-tone={failed ? "danger" : pending ? "wait" : undefined}>
+            {failed ? (
+              <AlertCircle size={40} aria-hidden />
+            ) : pending ? (
+              <Hourglass size={38} aria-hidden />
+            ) : (
+              <PartyPopper size={40} aria-hidden />
+            )}
           </div>
-          <CreditCard size={22} />
-        </div>
-        <div className="text-4xl font-black">{formatMoney(rate.downpayment)}</div>
-        <div className="mt-3 text-sm leading-6 text-white/70">
-          {table.name} in {area.name}, {formatDateLabel(date)} at {formatTimeLabel(time)}
-        </div>
-      </div>
-
-      <GlassPanel icon={<CreditCard size={18} />} title="Payment method">
-        <div className="space-y-3">
-          <p className="text-xs leading-5 text-slate-500">
-            {rate.downpayment > 0
-              ? "After confirming, you will be redirected to PayMongo secure checkout."
-              : "No down payment is required for this table. Confirm to submit your reservation."}
+          <h1 className="reserve-title">
+            {failed ? (
+              "The payment didn't go through"
+            ) : pending ? (
+              "Waiting for your payment"
+            ) : (
+              <Words text={name ? `You're booked, ${name}!` : "You're booked!"} />
+            )}
+          </h1>
+          <p className="reserve-sub" aria-live="polite">
+            {failed
+              ? "We have your reservation, but the down payment wasn't completed."
+              : pending
+                ? "We're waiting for the payment to be confirmed. This page updates by itself."
+                : amount > 0
+                  ? `Your down payment of ${formatMoney(amount)} is in. See you soon!`
+                  : "Your table is saved. See you soon!"}
           </p>
-          {payment?.paymentLink && (
-            <Button
-              className="h-11 rounded-xl bg-emerald-500 font-bold text-white"
-              onPress={() => window.location.assign(payment.paymentLink!)}
-            >
-              Resume PayMongo checkout
-            </Button>
-          )}
+        </header>
+
+        <div className="reserve-block">
+          <Ticket
+            company={recalled?.companyName}
+            photo={confirmation.area?.picture}
+            date={confirmation.date}
+            time={confirmation.time}
+            stamp={celebrate ? (status === "paid" ? "Paid" : "Reserved") : null}
+            rows={[
+              ["Area", confirmation.area?.name],
+              ["Name", confirmation.customerName],
+              [
+                "Down payment",
+                amount > 0 ? `${formatMoney(amount)} · ${failed ? "Not paid" : pending ? "Pending" : "Paid"}` : null,
+              ],
+            ]}
+          />
         </div>
-      </GlassPanel>
 
-      <SummaryStrip
-        rows={[
-          ["Guest", details.name],
-          ["Guests", String(partySize)],
-          ["Reservation", formatMoney(rate.price)],
-        ]}
-      />
-    </div>
-  );
-}
+        {error && (
+          <div className="reserve-alert" role="alert" style={{ marginTop: 14 }}>
+            <AlertCircle size={18} aria-hidden />
+            <p>We couldn't refresh the payment status. {error}</p>
+          </div>
+        )}
 
-function SuccessStep({
-  area,
-  table,
-  date,
-  time,
-  partySize,
-  details,
-  rate,
-  submittedSlotId,
-  onRestart,
-}: {
-  area: Area;
-  table: TableItem | null;
-  date: string;
-  time: string;
-  partySize: number;
-  details: CustomerDetails;
-  rate: DayRate;
-  submittedSlotId: string | null;
-  onRestart: () => void;
-}) {
-  return (
-    <div className="flex min-h-[70vh] flex-col justify-center">
-      <motion.div
-        initial={{ scale: 0.7, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ type: "spring", stiffness: 240, damping: 16 }}
-        className="mx-auto mb-6 flex h-24 w-24 items-center justify-center rounded-full bg-emerald-500 text-white shadow-2xl shadow-emerald-200"
-      >
-        <CheckCircle2 size={52} />
-      </motion.div>
-      <div className="text-center">
-        <h1 className="text-4xl font-black tracking-tight">Booked.</h1>
-        <p className="mx-auto mt-3 max-w-xs text-sm leading-6 text-slate-500">
-          Thanks {details.name || "there"}. Your table is reserved
-          {rate.downpayment > 0
-            ? " and your down payment is recorded."
-            : "."}
-        </p>
-      </div>
-
-      <div className="mt-8 rounded-[2rem] bg-white p-5 shadow-xl shadow-emerald-900/5">
-        <SummaryStrip
-          rows={[
-            ["Area", area.name],
-            ...(table ? [["Table", table.name] as [string, string]] : []),
-            ["Date", formatDateLabel(date)],
-            ["Time", formatTimeLabel(time)],
-            ["Guests", String(partySize)],
-            ...(table ? [["Paid", formatMoney(rate.downpayment)] as [string, string]] : []),
-            ["Reference", submittedSlotId ? submittedSlotId.slice(0, 8) : "-"],
-          ]}
-        />
-      </div>
-
-      <Button
-        className="mt-6 h-14 rounded-2xl bg-slate-950 text-base font-black text-white"
-        onPress={onRestart}
-      >
-        Book another table
-      </Button>
-    </div>
-  );
-}
-
-function FloorplanPreview({
-  areas,
-  floorplan,
-  selectedAreaId,
-  onArea,
-}: {
-  areas: Area[];
-  floorplan: FloorplanLayout;
-  selectedAreaId: string;
-  onArea: (id: string) => void;
-}) {
-  const cols = floorplan.orientation === "horizontal" ? LONG_AXIS : SHORT_AXIS;
-  const rows = floorplan.orientation === "horizontal" ? SHORT_AXIS : LONG_AXIS;
-  const areaMap = new Map(areas.map((area, index) => [area.id, { area, index }]));
-
-  return (
-    <div
-      className="relative mx-auto w-full overflow-hidden rounded-[1.6rem] bg-slate-100 shadow-inner"
-      style={{
-        aspectRatio: floorplan.orientation === "horizontal" ? "3 / 2" : "2 / 3",
-        maxHeight: floorplan.orientation === "vertical" ? "60vh" : undefined,
-      }}
-    >
-      {floorplan.background && (
-        <img
-          src={floorplan.background}
-          alt="Restaurant floorplan"
-          className="absolute inset-0 h-full w-full object-cover opacity-70"
-        />
-      )}
-      {floorplan.items.map((item) => {
-        const meta = areaMap.get(item.areaId);
-        if (!meta) return null;
-        const active = selectedAreaId === item.areaId;
-        const color = PALETTE[meta.index % PALETTE.length];
-        return (
-          <motion.button
-            key={item.id}
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={() => onArea(item.areaId)}
-            className="absolute flex items-center justify-center rounded-2xl text-center text-xs font-black shadow-sm transition"
-            style={{
-              left: `${(item.col / cols) * 100}%`,
-              top: `${(item.row / rows) * 100}%`,
-              width: `${(item.w / cols) * 100}%`,
-              height: `${(item.h / rows) * 100}%`,
-              color: "#0f172a",
-              backgroundColor: `${color}${active ? "80" : "33"}`,
-              boxShadow: active
-                ? `inset 0 0 0 3px ${color}, 0 8px 22px rgba(15, 23, 42, 0.10)`
-                : "inset 0 0 0 1px rgba(255, 255, 255, 0.60)",
-            }}
-          >
-            <span className="truncate px-1">{meta.area.name}</span>
-          </motion.button>
-        );
-      })}
-    </div>
-  );
-}
-
-function TableMapPreview({
-  area,
-  selectedTableId,
-  partySize,
-  loadingTableId,
-  onTable,
-}: {
-  area: Area;
-  selectedTableId: string;
-  partySize: number;
-  loadingTableId: string | null;
-  onTable: (id: string) => void;
-}) {
-  return (
-    <div className="-mx-4 overflow-x-auto px-4 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <div
-        className="relative w-[200%] min-w-[200%] overflow-hidden rounded-[1.6rem] bg-slate-50 shadow-inner"
-        style={{ aspectRatio: "3 / 2" }}
-      >
-        {area.items.map((item) => {
-          const active = selectedTableId === item.id;
-          const tooSmall = item.kind === "table" && item.capacity < partySize;
-          const checking = loadingTableId === item.id;
-          return (
-            <div
-              key={item.id}
-              className="absolute"
-              style={{
-                zIndex: objectZ(item),
-                left: `${(item.col / TABLE_COLS) * 100}%`,
-                top: `${(item.row / TABLE_ROWS) * 100}%`,
-                width: `${(item.w / TABLE_COLS) * 100}%`,
-                height: `${(item.h / TABLE_ROWS) * 100}%`,
-              }}
+        {payment?.paymentLink && status !== "paid" && (
+          <div className="reserve-block">
+            <button
+              type="button"
+              className="reserve-primary"
+              onClick={() => window.location.assign(payment.paymentLink!)}
             >
-              {item.kind === "table" ? (
-                <button
-                  type="button"
-                  disabled={tooSmall || Boolean(loadingTableId)}
-                  onClick={() => onTable(item.id)}
-                  className={cn(
-                    "flex h-full w-full flex-col items-center justify-center border-2 bg-white px-1 text-center shadow-sm transition active:scale-95",
-                    item.shape === "circle" ? "rounded-full" : "rounded-xl",
-                    active
-                      ? "border-emerald-500 text-emerald-700 ring-4 ring-emerald-200"
-                      : "border-slate-300 text-slate-700",
-                    tooSmall && "opacity-30",
-                    checking && "animate-pulse"
-                  )}
-                >
-                  <span className="max-w-full truncate text-[10px] font-black">
-                    {checking ? "Checking..." : item.name}
-                  </span>
-                  <span className="text-[9px] font-bold text-slate-400">
-                    {item.capacity}p
-                  </span>
-                </button>
-              ) : (
-                <MapObject item={item} />
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+              <CreditCard size={20} aria-hidden />
+              <span>{failed ? "Try the payment again" : "Finish the payment"}</span>
+            </button>
+          </div>
+        )}
 
-function MapObject({ item }: { item: TableItem }) {
-  if (item.shape === "label") {
-    return (
-      <div className="flex h-full w-full items-center justify-center text-center text-xs font-black text-slate-700">
-        <span className="truncate">{item.name || "Label"}</span>
-      </div>
-    );
-  }
-
-  if (item.shape === "image") {
-    return item.picture ? (
-      <img
-        src={item.picture}
-        alt={item.name}
-        className="h-full w-full rounded-lg object-contain"
-        style={{ transform: item.rotation ? `rotate(${item.rotation}deg)` : undefined }}
-      />
-    ) : (
-      <div className="flex h-full w-full items-center justify-center text-slate-300">
-        <ImagePlus size={18} />
-      </div>
-    );
-  }
-
-  if (item.shape === "separator") {
-    const vertical = normalizeRotation(item.rotation) === 90 || normalizeRotation(item.rotation) === 270;
-    return (
-      <div className="flex h-full w-full items-center justify-center text-slate-300">
-        <div
-          className={cn("rounded-full", vertical ? "h-full w-1" : "h-1 w-full")}
-          style={{
-            backgroundImage: `repeating-linear-gradient(${vertical ? "to bottom" : "to right"}, currentColor 0 12px, transparent 12px 18px)`,
-          }}
-        />
-      </div>
-    );
-  }
-
-  if (item.shape === "l-shape" || item.shape === "c-shape") {
-    const t = Math.min(OBJECT_STRIPE, item.w, item.h);
-    return (
-      <svg viewBox={`0 0 ${item.w} ${item.h}`} className="h-full w-full text-slate-300">
-        <path
-          d={polygonPath(lcPolygon(item.shape, item.w, item.h, t, item.rotation))}
-          fill="currentColor"
-          fillOpacity={0.18}
-        />
-      </svg>
+        {companyKey && (
+          <div className="reserve-edits">
+            <a className="reserve-link" href={`/reservations/${encodeURIComponent(companyKey)}`}>
+              Make another reservation
+            </a>
+          </div>
+        )}
+      </section>
     );
   }
 
   return (
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full text-slate-300">
-      {item.shape === "circle" ? (
-        <ellipse cx="50" cy="50" rx="48" ry="48" fill="currentColor" fillOpacity={0.18} />
-      ) : (
-        <rect x="2" y="2" width="96" height="96" rx="4" fill="currentColor" fillOpacity={0.18} />
-      )}
-    </svg>
-  );
-}
-
-function AreaCard({
-  area,
-  color,
-  active,
-  onClick,
-}: {
-  area: Area;
-  color: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="rounded-3xl bg-white p-4 text-left shadow-sm transition active:scale-95"
-      style={{
-        boxShadow: active
-          ? `inset 0 0 0 3px ${color}, 0 8px 22px rgba(15, 23, 42, 0.08)`
-          : "inset 0 0 0 1px rgba(226, 232, 240, 0.85)",
-      }}
-    >
-      {area.photoUrl ? (
-        <img
-          src={area.photoUrl}
-          alt=""
-          loading="lazy"
-          className="mb-4 aspect-[4/3] w-full rounded-2xl object-cover"
-        />
-      ) : (
-        <div
-          className={cn("mb-4 rounded-2xl", hasTables(area) ? "h-16" : "aspect-[4/3]")}
-          style={{ backgroundColor: `${color}${active ? "80" : "33"}` }}
-        />
-      )}
-      <div className="text-sm font-black text-slate-900">{area.name}</div>
-      <div className="mt-1 text-xs text-slate-500">
-        {hasTables(area)
-          ? `${area.items.filter((item) => item.kind === "table").length} tables`
-          : area.seats
-            ? `Up to ${area.seats} seats`
-            : "See availability"}
-      </div>
-    </button>
-  );
-}
-
-function GlassPanel({
-  icon,
-  title,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-[2rem] border border-white bg-white/85 p-4 shadow-xl shadow-emerald-900/5 backdrop-blur">
-      <div className="mb-4 flex items-center gap-2 text-sm font-black text-slate-800">
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-          {icon}
-        </span>
-        {title}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function StickyCta({
-  label,
-  disabled,
-  loading,
-  onPress,
-}: {
-  label: string;
-  disabled?: boolean;
-  loading?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 bg-gradient-to-t from-[#f6fbfb] via-[#f6fbfb] to-transparent px-4 pb-4 pt-8">
-      <Button
-        className="mx-auto flex h-14 w-full max-w-md rounded-2xl bg-slate-950 text-base font-black text-white shadow-xl shadow-slate-900/15 disabled:opacity-40"
-        isDisabled={disabled}
-        isLoading={loading}
-        onPress={onPress}
-        endContent={!loading ? <ChevronRight size={18} /> : null}
-      >
-        {label}
-      </Button>
-    </div>
-  );
-}
-
-function SelectedPill({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-800">
-      {children}
-    </div>
-  );
-}
-
-function MoneyCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-2xl bg-slate-50 p-4">
-      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
-        {label}
-      </div>
-      <div className="mt-1 text-lg font-black text-slate-950">{value}</div>
-    </div>
-  );
-}
-
-function SummaryStrip({ rows }: { rows: Array<[string, string]> }) {
-  return (
-    <div className="space-y-3">
-      {rows.map(([label, value]) => (
-        <div key={label} className="flex items-center justify-between gap-4 text-sm">
-          <span className="text-slate-500">{label}</span>
-          <span className="min-w-0 whitespace-pre-wrap break-words text-right font-black text-slate-900">{value || "-"}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function EmptyState({ title, copy }: { title: string; copy: string }) {
-  return (
-    <div className="rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
-      <div className="text-base font-black">{title}</div>
-      <p className="mt-2 text-sm text-slate-500">{copy}</p>
-    </div>
+    <ReserveFrame brand={brand}>
+      <Confetti burst={celebrate ? 1 : 0} />
+      <main className="reserve-main">{screen}</main>
+      <footer className="reserve-foot">
+        <PoweredByOrda />
+      </footer>
+    </ReserveFrame>
   );
 }
