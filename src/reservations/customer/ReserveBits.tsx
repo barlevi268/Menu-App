@@ -171,12 +171,16 @@ type TicketProps = {
   date?: string | null;
   time?: string | null;
   guests?: number | null;
+  /** What the ticket is for. A table reservation unless told otherwise. */
+  eyebrow?: string;
+  /** The headline facts, in place of the date, time and guests. The first one takes a line of its own. */
+  facts?: Array<[label: string, value: string]>;
   rows: Array<[label: string, value: string | null | undefined]>;
   stamp?: string | null;
   children?: ReactNode;
 };
 
-export function Ticket({ company, photo, date, time, guests, rows, stamp, children }: TicketProps) {
+export function Ticket({ company, photo, date, time, guests, eyebrow, facts, rows, stamp, children }: TicketProps) {
   const details = rows.filter((row): row is [string, string] => Boolean(row[1]));
   // A date or time in a shape this page does not know is shown as it came.
   const safely = (format: (value: string) => string, value: string) => {
@@ -191,22 +195,28 @@ export function Ticket({ company, photo, date, time, guests, rows, stamp, childr
       {photo && <img src={photo} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
       <div className="reserve-ticket-head" data-stamped={stamp ? "" : undefined}>
         {stamp && <span className="reserve-stamp">{stamp}</span>}
-        <p className="reserve-eyebrow">Reservation</p>
+        <p className="reserve-eyebrow">{eyebrow ?? "Reservation"}</p>
         {company && <p className="reserve-ticket-name">{company}</p>}
-        <dl className="reserve-ticket-facts">
-          {date && (
+        <dl className="reserve-ticket-facts" data-own={facts ? "" : undefined}>
+          {facts?.map(([label, value]) => (
+            <div key={label}>
+              <dt className="reserve-eyebrow">{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+          {!facts && date && (
             <div>
               <dt className="reserve-eyebrow">Date</dt>
               <dd>{safely(formatDateLabel, date)}</dd>
             </div>
           )}
-          {time && (
+          {!facts && time && (
             <div>
               <dt className="reserve-eyebrow">Time</dt>
               <dd>{safely(formatTimeLabel, time)}</dd>
             </div>
           )}
-          {guests != null && (
+          {!facts && guests != null && (
             <div>
               <dt className="reserve-eyebrow">Guests</dt>
               <dd>{guests}</dd>

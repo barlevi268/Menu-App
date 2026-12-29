@@ -212,6 +212,112 @@ html:has(.reserve-flow) body { background: transparent; }
 .reserve-chip svg { flex: none; color: var(--accent); }
 .reserve-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* A table, or the whole venue: the first choice where the restaurant also hosts events. */
+.reserve-kinds { display: grid; gap: 12px; }
+.reserve-kind {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 10px 16px 10px 10px;
+  border-radius: 28px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  transition: transform .2s var(--spring), border-color .16s, box-shadow .16s;
+}
+.reserve-kind-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 92px;
+  overflow: hidden;
+  border-radius: 21px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.reserve-kind[data-kind=event] .reserve-kind-art { background: color-mix(in srgb, var(--mint) 34%, var(--surface)); }
+.reserve-flow.dark .reserve-kind[data-kind=event] .reserve-kind-art { background: color-mix(in srgb, var(--mint) 16%, var(--surface)); }
+.reserve-kind-art .reserve-bunting { position: absolute; top: 7px; left: 7px; width: calc(100% - 14px); }
+.reserve-kind-art .reserve-bunting + svg { margin-top: 30px; }
+.reserve-kind-table { width: 78px; height: 78px; overflow: visible; }
+.reserve-kind-top { fill: var(--surface); stroke: var(--edge); stroke-width: 2.5; }
+.reserve-kind-plate { fill: var(--tint); stroke: var(--edge); stroke-width: 2; }
+.reserve-kind-words { min-width: 0; }
+.reserve-kind-title { display: block; font: 900 21px/1.15 var(--display); letter-spacing: -.02em; }
+.reserve-flow[data-paper] .reserve-kind-title { font-weight: 700; }
+.reserve-kind-sub { display: block; margin-top: 3px; font-size: 14.5px; font-weight: 600; color: var(--muted); text-wrap: pretty; }
+.reserve-kind-go {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--action);
+  color: var(--on-action);
+  box-shadow: inset 0 0 0 1.5px var(--edge);
+}
+.reserve-kinds + .reserve-alert, .reserve-step > .reserve-alert { margin-top: 16px; }
+
+/* Party flags on a string, for everything to do with events. */
+.reserve-bunting { display: block; width: 100%; overflow: visible; }
+.reserve-bunting-string { fill: none; stroke: var(--line-strong); stroke-width: 2; stroke-linecap: round; }
+.reserve-flag { fill: var(--action); stroke: var(--edge); stroke-width: 1.5; stroke-linejoin: round; transform-box: fill-box; transform-origin: 50% 0; }
+.reserve-flag:nth-of-type(4n+3) { fill: var(--mint); }
+.reserve-flag:nth-of-type(4n) { fill: var(--watermelon); }
+.reserve-flag:nth-of-type(4n+1) { fill: #fbbf24; }
+
+/* The month an event is picked from. */
+.reserve-month { padding: 12px 8px 14px; border-radius: 28px; border: 1px solid var(--line); background: var(--surface); }
+.reserve-month-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 4px 10px; }
+.reserve-month-name { font: 800 18px/1.2 var(--display); letter-spacing: -.01em; text-align: center; }
+.reserve-flow[data-paper] .reserve-month-name { font-weight: 700; }
+.reserve-month .reserve-icon:disabled { opacity: .35; }
+.reserve-week, .reserve-dates { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.reserve-week { margin-bottom: 5px; font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; text-align: center; color: var(--muted); }
+.reserve-date {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font: 800 16px/1 var(--display);
+  font-variant-numeric: tabular-nums;
+  transition: transform .2s var(--spring), border-color .16s;
+}
+.reserve-flow[data-paper] .reserve-date { font-weight: 700; }
+.reserve-date > span:not(.reserve-on) { position: relative; z-index: 1; }
+.reserve-date[aria-pressed=true] { border-color: transparent; color: var(--on-action); }
+.reserve-date:disabled { border-color: transparent; background: transparent; color: var(--muted); font-weight: 600; opacity: .55; }
+.reserve-date[data-state=full] { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--line) 6px 7.5px); text-decoration: line-through; opacity: .8; }
+.reserve-date[data-today]::after { content: ''; position: absolute; z-index: 1; bottom: 5px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: currentColor; opacity: .6; }
+.reserve-month .reserve-hint { margin: 12px 8px 0; text-align: center; text-wrap: balance; }
+.reserve-month-skeleton { min-height: 372px; border-radius: 28px; }
+
+/* How many are coming to an event: a number to tap or type. */
+.reserve-crowd-middle { display: grid; justify-items: center; gap: 2px; min-width: 0; }
+.reserve-crowd-middle .reserve-bunting { max-width: 168px; }
+.reserve-crowd-count {
+  width: 100%;
+  max-width: 168px;
+  min-height: 60px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--ink);
+  font: 900 46px/1.1 var(--display);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.reserve-flow[data-paper] .reserve-crowd-count { font-weight: 700; }
+.reserve-flow .reserve-crowd-count:focus { outline: none; background: var(--tint); box-shadow: inset 0 0 0 2px var(--focus); }
+
 /* Days */
 .reserve-days {
   position: relative;
@@ -320,6 +426,13 @@ html:has(.reserve-flow) body { background: transparent; }
 }
 .reserve-time > span:not(.reserve-on) { position: relative; z-index: 1; }
 .reserve-time[aria-checked=true] { border-color: transparent; color: var(--on-action); }
+.reserve-time:disabled { border-style: dashed; background: repeating-linear-gradient(135deg, transparent 0 6px, var(--line) 6px 7.5px); color: var(--muted); }
+.reserve-time:disabled span { text-decoration: line-through; }
+.reserve-end { display: grid; align-content: center; justify-items: center; gap: 1px; min-height: 60px; }
+.reserve-end > small { position: relative; z-index: 1; font-size: 11.5px; font-weight: 800; color: var(--muted); }
+.reserve-end[aria-checked=true] > small { color: inherit; opacity: .82; }
+.reserve-q + [role=radiogroup] > section:first-child > .reserve-part, .reserve-times[data-first] { margin-top: 12px; }
+.reserve-await { margin-top: 12px; padding: 18px 16px; border-radius: 20px; border: 1.5px dashed var(--line-strong); color: var(--muted); font-size: 14.5px; font-weight: 600; text-align: center; }
 .reserve-skeleton { min-height: 52px; border-radius: 18px; background: var(--sunken); }
 
 /* Areas */
@@ -560,6 +673,8 @@ html:has(.reserve-flow) body { background: transparent; }
 .reserve-ticket-name { font: 900 21px/1.2 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .reserve-flow[data-paper] .reserve-ticket-name { font-weight: 700; }
 .reserve-ticket-facts { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto; gap: 12px; margin-top: 16px; }
+.reserve-ticket-facts[data-own] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reserve-ticket-facts[data-own] > :first-child { grid-column: 1 / -1; }
 .reserve-ticket-facts dd { font: 900 21px/1.15 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .reserve-flow[data-paper] .reserve-ticket-facts dd { font-weight: 700; }
 .reserve-ticket-cut { position: relative; margin: 0 20px; border-top: 2px dashed var(--line-strong); opacity: .7; }
@@ -690,7 +805,8 @@ html:has(.reserve-flow) body { background: transparent; }
   .reserve-icon:enabled:hover, .reserve-chip:hover, .reserve-quick button:not([aria-pressed=true]):hover,
   .reserve-extras button:not([aria-pressed=true]):hover, .reserve-secondary:enabled:hover { background: var(--tint); }
   .reserve-round:enabled:hover, .reserve-resume:hover { background: var(--tint-strong); }
-  :is(.reserve-day, .reserve-time):not([aria-checked=true]):hover, .reserve-table:enabled:not([aria-pressed=true]):hover { border-color: var(--edge); }
+  :is(.reserve-day, .reserve-time):enabled:not([aria-checked=true]):hover, .reserve-table:enabled:not([aria-pressed=true]):hover,
+  .reserve-date:enabled:not([aria-pressed=true]):hover, .reserve-kind:hover { border-color: var(--edge); }
   .reserve-area:enabled:not([aria-pressed=true]):hover { border-color: var(--line-strong); box-shadow: var(--shadow-card); }
   .reserve-primary:enabled:hover { box-shadow: inset 0 0 0 1.5px var(--edge), 0 12px 26px var(--glow); }
   .reserve-link:hover { text-decoration-color: currentColor; }
@@ -701,6 +817,12 @@ html:has(.reserve-flow) body { background: transparent; }
   .reserve-time { font-size: 14px; }
   .reserve-party { grid-template-columns: 48px minmax(0, 1fr) 48px; padding: 10px; }
   .reserve-round { width: 48px; height: 48px; }
+  .reserve-kind { gap: 10px; padding-right: 12px; }
+  .reserve-kind-art { width: 76px; height: 76px; }
+  .reserve-kind-table { width: 64px; height: 64px; }
+  .reserve-kind-title { font-size: 19px; }
+  .reserve-kind-go { width: 34px; height: 34px; }
+  .reserve-crowd-count { font-size: 38px; }
   .reserve-ticket-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .reserve-ticket-facts dd { font-size: 19px; }
 }
@@ -736,6 +858,7 @@ html:has(.reserve-flow) body { background: transparent; }
 @keyframes reserve-nudge { 50% { transform: translateX(-7px); } }
 @keyframes reserve-hint { from, to { opacity: 0; transform: translateY(-6px) scale(.9); } 8%, 90% { opacity: 1; transform: none; } }
 @keyframes reserve-spin { to { transform: rotate(360deg); } }
+@keyframes reserve-sway { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
 @keyframes reserve-wake { 40% { transform: scale(1.035); } }
 @keyframes reserve-confetti {
   from { opacity: 1; transform: translateY(-24px); }
@@ -755,11 +878,18 @@ html:has(.reserve-flow) body { background: transparent; }
   .reserve-times > * { animation: reserve-rise .3s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 22ms + 120ms); }
   .reserve-areas > * { animation: reserve-rise .36s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 60ms + 100ms); }
   .reserve-chips > * { animation: reserve-pop .34s ease-out backwards; animation-delay: calc(var(--i, 0) * 45ms + 140ms); }
+  .reserve-kinds > * { animation: reserve-rise .4s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 90ms + 120ms); }
+  .reserve-flag { animation: reserve-sway 1.7s ease-in-out infinite alternate; animation-delay: calc(var(--i, 0) * -310ms); }
+  .reserve-kind-table { transition: transform .5s var(--spring); }
+  .reserve-kind-go svg { transition: transform .24s var(--spring); }
+  .reserve-kind:active .reserve-kind-go svg { transform: translateX(4px); }
+  .reserve-kind:active .reserve-kind-table { transform: rotate(45deg); }
   .reserve-spot { animation: reserve-seat .4s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 28ms + 120ms); }
   .reserve-plan-area { animation: reserve-seat .42s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 60ms + 120ms); }
 
   .reserve-flow :is(.reserve-icon, .reserve-chip, .reserve-day, .reserve-time, .reserve-area, .reserve-round, .reserve-primary,
-    .reserve-secondary, .reserve-plan-area, .reserve-table):enabled:active { transform: scale(.95); }
+    .reserve-secondary, .reserve-plan-area, .reserve-table, .reserve-date):enabled:active { transform: scale(.95); }
+  .reserve-kind:active { transform: scale(.97); }
   .reserve-flow :is(.reserve-quick, .reserve-extras) button:active { transform: scale(.9); }
   .reserve-round:enabled:active { transform: scale(.84); }
   .reserve-resume:active { transform: scale(.97); }
@@ -795,6 +925,8 @@ html:has(.reserve-flow) body { background: transparent; }
   .reserve-area-photo img { transition: transform .4s var(--ease-out); }
   .reserve-area:enabled:hover .reserve-area-photo img { transform: scale(1.06); }
   .reserve-primary:enabled:hover svg:last-child { transform: translateX(4px); }
+  .reserve-kind:hover .reserve-kind-go svg { transform: translateX(4px); }
+  .reserve-kind:hover .reserve-kind-table { transform: rotate(45deg); }
   .reserve-icon:enabled:hover svg { transform: translateX(-2px); }
   .reserve-icon svg { transition: transform .24s var(--spring); }
 }

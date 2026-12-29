@@ -11,6 +11,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Armchair,
   Baby,
+  Briefcase,
   Cake,
   CalendarDays,
   Check,
@@ -58,8 +59,8 @@ import {
   type TableItem,
 } from "./reserveModel";
 
-const GLIDE = { type: "spring", stiffness: 520, damping: 38 } as const;
-const index = (value: number) => ({ "--i": value }) as CSSProperties;
+export const GLIDE = { type: "spring", stiffness: 520, damping: 38 } as const;
+export const index = (value: number) => ({ "--i": value }) as CSSProperties;
 const hideBroken = (event: SyntheticEvent<HTMLImageElement>) => {
   event.currentTarget.hidden = true;
 };
@@ -113,11 +114,14 @@ const CHOICE_KEYS: Record<string, number | "first" | "last"> = {
   End: "last",
 };
 
-/** Arrow keys walk a set of choices and pick as they go, so the Tab key passes the whole set in one stop. */
-const walkChoices = (event: KeyboardEvent<HTMLElement>) => {
+/**
+ * Arrow keys walk a set of choices and pick as they go, so the Tab key passes the whole set in one
+ * stop. Choices that can't be picked are stepped over.
+ */
+export const walkChoices = (event: KeyboardEvent<HTMLElement>) => {
   const move = CHOICE_KEYS[event.key];
   if (move === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
-  const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+  const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'));
   const at = choices.indexOf(document.activeElement as HTMLButtonElement);
   if (at < 0) return;
   event.preventDefault();
@@ -277,6 +281,8 @@ type TimeStepProps = {
   today: boolean;
   /** The day after the picked one, when it can still be booked. */
   nextDay: string | null;
+  /** Why some times are missing: an event has the whole venue then. */
+  venueNote?: string;
   onTime: (time: string) => void;
   onRetry: () => void;
   onNextDay: () => void;
@@ -290,6 +296,7 @@ export function TimeStep({
   error,
   today,
   nextDay,
+  venueNote,
   onTime,
   onRetry,
   onNextDay,
@@ -327,8 +334,8 @@ export function TimeStep({
       <div className="reserve-block">
         <StateScreen
           compact
-          title={today ? "That's a wrap for today" : "Nothing open that day"}
-          copy={today ? "There are no more times left today." : "There are no open times on this day."}
+          title={venueNote ? "Booked for a private event" : today ? "That's a wrap for today" : "Nothing open that day"}
+          copy={venueNote || (today ? "There are no more times left today." : "There are no open times on this day.")}
         >
           {nextDay && (
             <button type="button" className="reserve-secondary" onClick={onNextDay}>
@@ -347,39 +354,47 @@ export function TimeStep({
   // With nothing picked yet, the Tab key lands on the first time.
   const entry = times.includes(time) ? time : times[0];
   return (
-    <div role="radiogroup" aria-label="Time" onKeyDown={walkChoices}>
-      {groupTimes(times).map(({ part, times: slots }) => {
-        const Icon = PART_ICONS[part];
-        return (
-          <section key={part}>
-            <h2 className="reserve-part reserve-eyebrow">
-              <Icon size={16} aria-hidden />
-              {part}
-            </h2>
-            <div className="reserve-times">
-              {slots.map((slot) => {
-                const picked = slot === time;
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    role="radio"
-                    className="reserve-time"
-                    aria-checked={picked}
-                    tabIndex={slot === entry ? 0 : -1}
-                    style={index(Math.min(order++, 14))}
-                    onClick={() => onTime(slot)}
-                  >
-                    {picked && <motion.span layoutId="reserve-time-on" className="reserve-on" transition={GLIDE} />}
-                    <span>{formatTimeLabel(slot)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        );
-      })}
-    </div>
+    <>
+      <div role="radiogroup" aria-label="Time" onKeyDown={walkChoices}>
+        {groupTimes(times).map(({ part, times: slots }) => {
+          const Icon = PART_ICONS[part];
+          return (
+            <section key={part}>
+              <h2 className="reserve-part reserve-eyebrow">
+                <Icon size={16} aria-hidden />
+                {part}
+              </h2>
+              <div className="reserve-times">
+                {slots.map((slot) => {
+                  const picked = slot === time;
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      role="radio"
+                      className="reserve-time"
+                      aria-checked={picked}
+                      tabIndex={slot === entry ? 0 : -1}
+                      style={index(Math.min(order++, 14))}
+                      onClick={() => onTime(slot)}
+                    >
+                      {picked && <motion.span layoutId="reserve-time-on" className="reserve-on" transition={GLIDE} />}
+                      <span>{formatTimeLabel(slot)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      {venueNote && (
+        <p className="reserve-hint reserve-secure">
+          <PartyPopper size={15} aria-hidden />
+          {venueNote}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -556,13 +571,43 @@ export function TableStep({
   );
 }
 
-// One tap adds a line to the notes; a second tap takes it out again.
-const EXTRAS = [
-  { label: "Birthday", line: "Birthday celebration", icon: Cake },
-  { label: "Anniversary", line: "Anniversary", icon: Heart },
-  { label: "Allergies", line: "Allergies: ", icon: Wheat },
-  { label: "High chair", line: "High chair needed", icon: Baby },
-];
+type Extra = { label: string; line: string; icon: typeof Cake };
+
+/** How the guest step words what it asks for. */
+export type GuestCopy = {
+  phoneHint: string;
+  notesLabel: string;
+  notesPlaceholder: string;
+  notesMax: number;
+  /** One tap adds a line to the notes; a second tap takes it out again. */
+  extras: Extra[];
+};
+
+const TABLE_COPY: GuestCopy = {
+  phoneHint: "So the restaurant can reach you about your booking.",
+  notesLabel: "Anything we should know?",
+  notesPlaceholder: "A special occasion, allergies, seating wishes…",
+  notesMax: 500,
+  extras: [
+    { label: "Birthday", line: "Birthday celebration", icon: Cake },
+    { label: "Anniversary", line: "Anniversary", icon: Heart },
+    { label: "Allergies", line: "Allergies: ", icon: Wheat },
+    { label: "High chair", line: "High chair needed", icon: Baby },
+  ],
+};
+
+export const EVENT_COPY: GuestCopy = {
+  phoneHint: "So the team can reach you about your event.",
+  notesLabel: "Tell us about the event",
+  notesPlaceholder: "The occasion, the food and drinks you have in mind, the setup…",
+  notesMax: 1000,
+  extras: [
+    { label: "Birthday", line: "Birthday party", icon: Cake },
+    { label: "Wedding", line: "Wedding celebration", icon: Heart },
+    { label: "Company event", line: "Company event", icon: Briefcase },
+    { label: "Private dinner", line: "Private dinner", icon: Utensils },
+  ],
+};
 
 const startsWithLine = (entry: string, line: string) =>
   entry.trim().toLowerCase().startsWith(line.trim().toLowerCase());
@@ -578,9 +623,11 @@ type GuestStepProps = {
   attempt: number;
   onDetails: (details: CustomerDetails) => void;
   onSubmit: () => void;
+  /** Worded for a table booking unless told otherwise. */
+  copy?: GuestCopy;
 };
 
-export function GuestStep({ details, attempt, onDetails, onSubmit }: GuestStepProps) {
+export function GuestStep({ details, attempt, onDetails, onSubmit, copy = TABLE_COPY }: GuestStepProps) {
   const nameRef = useRef<HTMLInputElement>(null);
   const phoneRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -652,7 +699,7 @@ export function GuestStep({ details, attempt, onDetails, onSubmit }: GuestStepPr
           onChange={(event) => set({ phone: event.target.value })}
           {...describe("phone")}
         />
-        {mistake("phone") || <p className="reserve-hint">So the restaurant can reach you about your booking.</p>}
+        {mistake("phone") || <p className="reserve-hint">{copy.phoneHint}</p>}
       </div>
 
       <div>
@@ -676,20 +723,20 @@ export function GuestStep({ details, attempt, onDetails, onSubmit }: GuestStepPr
       </div>
 
       <div>
-        <label htmlFor="reserve-notes">Anything we should know? <span>(optional)</span></label>
+        <label htmlFor="reserve-notes">{copy.notesLabel} <span>(optional)</span></label>
         <textarea
           id="reserve-notes"
           ref={notesRef}
           className="reserve-input"
           name="notes"
           rows={3}
-          maxLength={500}
-          placeholder="A special occasion, allergies, seating wishes…"
+          maxLength={copy.notesMax}
+          placeholder={copy.notesPlaceholder}
           value={details.notes}
           onChange={(event) => set({ notes: event.target.value })}
         />
         <div className="reserve-extras" role="group" aria-label="Quick notes">
-          {EXTRAS.map(({ label, line, icon: Icon }) => {
+          {copy.extras.map(({ label, line, icon: Icon }) => {
             const added = hasLine(details.notes, line);
             return (
               <button

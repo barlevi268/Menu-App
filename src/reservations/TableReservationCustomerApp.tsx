@@ -30,10 +30,20 @@ import {
   Words,
   type SummaryChip,
 } from "./customer/ReserveBits";
+import {
+  EventDateStep,
+  EventReviewStep,
+  EventSuccessStep,
+  EventTimeStep,
+  KindStep,
+  formatEventDate,
+  formatEventTimes,
+} from "./customer/EventSteps";
 import type { TableNudge } from "./customer/ReserveMaps";
 import {
   AreaStep,
   DateStep,
+  EVENT_COPY,
   GuestStep,
   ReviewStep,
   StepHead,
@@ -41,6 +51,21 @@ import {
   TableStep,
   TimeStep,
 } from "./customer/ReserveSteps";
+import {
+  DEFAULT_EVENT_GUESTS,
+  clockMinutes,
+  eventDayState,
+  eventEnds,
+  eventHolding,
+  eventStarts,
+  guestLimit,
+  readAvailability,
+  readVenueHolds,
+  type BookingKind,
+  type EventAvailability,
+  type EventHold,
+  type VenueHolds,
+} from "./customer/eventModel";
 import {
   BOOKING_WINDOW_DAYS,
   DEFAULT_MAX_PARTY_SIZE,
@@ -118,6 +143,8 @@ const LEADS_TO: Partial<Record<Step, string>> = {
   guest: "Add your details",
   review: "Review booking",
 };
+
+type Head = { title: string; sub?: string };
 
 const SLIDE: Variants = {
   enter: (direction: number) => ({ opacity: 0, x: direction * 28 }),
@@ -197,6 +224,21 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
   // A guest who leaves the payment page comes back to a booking that is already held for them.
   const [held, setHeld] = useState<Held | null>(null);
   const [unfinished] = useState(() => unfinishedBooking(companyKey));
+
+  // Where the restaurant also hosts events, the guest first says which they are after: a table, or
+  // the whole venue for some hours. An event has its own day, hours and number of guests.
+  const [kind, setKind] = useState<BookingKind | null>(null);
+  const [eventDate, setEventDate] = useState("");
+  const [eventGuests, setEventGuests] = useState(DEFAULT_EVENT_GUESTS);
+  const [eventStart, setEventStart] = useState("");
+  const [eventEnd, setEventEnd] = useState("");
+  const [availability, setAvailability] = useState<EventAvailability | null>(null);
+  const [availabilityError, setAvailabilityError] = useState("");
+  const [availabilityTry, setAvailabilityTry] = useState(0);
+  const [eventId, setEventId] = useState<string | null>(null);
+  // The hours confirmed events have the venue on the day a table is wanted. `holds` is null when
+  // they could not be read, and the table map then says what is free.
+  const [venue, setVenue] = useState<{ date: string; holds: VenueHolds | null } | null>(null);
   // Once the guest has moved between steps, each new step takes the focus.
   const moved = useRef(false);
 
@@ -213,15 +255,22 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
   const slotOnly = Boolean(selectedArea && !hasTables(selectedArea));
   // Areas booked without a table each publish their own times, so there the area comes before the time.
   const areaFirst = areas.some((area) => !hasTables(area));
+  const eventsOn = Boolean(preferences?.events?.enabled);
+  // With no area to book a table in, the page is for events alone and there is nothing to choose.
+  const chooses = eventsOn && areas.length > 0;
+  const forEvent = eventsOn && (kind === "event" || !areas.length);
   const steps = useMemo<Step[]>(() => {
-    const order: Step[] = !areaFirst
-      ? ["date", "time", "area", "table", "guest", "review", "success"]
-      : slotOnly
-        ? ["date", "area", "time", "guest", "review", "success"]
-        : ["date", "area", "time", "table", "guest", "review", "success"];
+    const order: Step[] = forEvent
+      ? ["date", "time", "guest", "review", "success"]
+      : !areaFirst
+        ? ["date", "time", "area", "table", "guest", "review", "success"]
+        : slotOnly
+          ? ["date", "area", "time", "guest", "review", "success"]
+          : ["date", "area", "time", "table", "guest", "review", "success"];
     // A restaurant with one area has nothing to choose there.
-    return onlyArea ? order.filter((entry) => entry !== "area") : order;
-  }, [areaFirst, slotOnly, onlyArea]);
+    const path = onlyArea ? order.filter((entry) => entry !== "area") : order;
+    return chooses ? ["kind", ...path] : path;
+  }, [forEvent, chooses, areaFirst, slotOnly, onlyArea]);
   const stepIndex = steps.indexOf(step);
 
   // A table counts as picked for as long as it is known to be free.
@@ -298,7 +347,10 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
       ? [...slots, own].sort((a, b) => a.time.localeCompare(b.time))
       : slots;
   }, [loadedTimes, heldHere, refused, timesKey]);
-  const timesLoading = slotOnly && !loadedTimes;
+  // A server that knows of events says so in its settings, whether or not the restaurant takes them.
+  const readsVenue = preferences?.events != null && !forEvent;
+  const venueHolds = venue?.date === date ? venue.holds : null;
+  const timesLoading = (slotOnly && !loadedTimes) || (readsVenue && venue?.date !== date);
   const timesError = slotOnly ? loadedTimes?.error ?? "" : "";
   const generalTimes = useMemo(() => buildTimeSlots(preferences), [preferences]);
   // The time already chosen when the area is picked: none where the area comes first.
@@ -308,8 +360,24 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
     // An area picked before the time keeps the times to its own hours.
     return openTimes(generalTimes, selectedArea && (areaFirst || onlyArea) ? [selectedArea] : areas);
   }, [slotOnly, areaSlots, generalTimes, selectedArea, areaFirst, onlyArea, areas]);
-  const times = offeredTimes.filter((slot) => !isPastTime(date, slot));
+  // A confirmed event has the whole venue: tables can't be booked into its hours, nor just before them.
+  const venueEvents = useMemo(() => {
+    const events = new Set<EventHold>();
+    for (const slot of offeredTimes) {
+      const event = venueHolds && eventHolding(venueHolds, date, slot);
+      if (event) events.add(event);
+    }
+    return Array.from(events);
+  }, [offeredTimes, venueHolds, date]);
+  const times = offeredTimes.filter(
+    (slot) => !isPastTime(date, slot) && !(venueHolds && eventHolding(venueHolds, date, slot))
+  );
   const timesList = times.join();
+  const venueNote = venueEvents.length
+    ? `The whole venue is booked for ${venueEvents.length > 1 ? "private events" : "a private event"} ${venueEvents
+        .map((event) => `from ${formatTimeLabel(event.startTime)} to ${formatTimeLabel(event.endTime)}`)
+        .join(" and ")}, so tables can't be booked around ${venueEvents.length > 1 ? "those hours" : "it"}.`
+    : "";
   const bookingSlot = slotOnly ? areaSlots.find((slot) => slot.time === time) ?? null : selectedSlot;
   const resumesPayment = Boolean(held && bookingSlot && held.slot.id === bookingSlot.id);
 
@@ -338,10 +406,13 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
         const layoutData = (await layoutRes.json()) as LayoutResponse;
         if (controller.signal.aborted) return;
 
+        const loaded = normalizeLayout(layoutData, preferencesData.areas);
         setCompany(preferencesData.company ?? null);
         setPreferences(preferencesData.preferences ?? null);
         setCompanyId(layoutData.companyId || preferencesData.company?.id || companyKey);
-        setConfig(normalizeLayout(layoutData, preferencesData.areas));
+        setConfig(loaded);
+        // A table or an event: where both can be booked, that choice opens the page.
+        setStep(preferencesData.preferences?.events?.enabled && loaded.areas.length ? "kind" : "date");
       } catch (error) {
         if (controller.signal.aborted) return;
         setLoadError(messageOf(error, "The reservation settings did not load."));
@@ -438,7 +509,7 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
   }, [areaTime]);
 
   // Loaded again each time the step opens, so a time taken in the meantime is no longer offered.
-  const loadsAreaTimes = step === "time" && slotOnly && Boolean(companyId);
+  const loadsAreaTimes = !forEvent && step === "time" && slotOnly && Boolean(companyId);
   useEffect(() => {
     if (!loadsAreaTimes) return;
     const controller = new AbortController();
@@ -457,10 +528,83 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
 
   // A time that is no longer offered, like one that has passed, is not kept.
   useEffect(() => {
+    if (forEvent) return;
     if (step === "time" && time && !timesLoading && !timesError && !timesList.split(",").includes(time)) {
       setTime("");
     }
-  }, [step, time, timesLoading, timesError, timesList]);
+  }, [forEvent, step, time, timesLoading, timesError, timesList]);
+
+  // Read while the guest picks the day, so the times are ready when they get to them.
+  const loadsVenue = readsVenue && (step === "date" || step === "time");
+  useEffect(() => {
+    if (!loadsVenue) return;
+    let ignore = false;
+    const controller = new AbortController();
+    // Not worth holding the guest up for: without an answer, the table map still says what is free.
+    const giveUp = window.setTimeout(() => controller.abort(), 4000);
+    const key = encodeURIComponent(companyKey);
+    apiFetch(`${baseUrl}/public/reservations/events/${key}/availability?from=${date}&to=${date}`, {
+      headers: JSON_HEADERS,
+      signal: controller.signal,
+    })
+      .then(async (res) => (res.ok ? readVenueHolds(await res.json()) : null))
+      .catch(() => null)
+      .then((holds) => {
+        window.clearTimeout(giveUp);
+        if (!ignore) setVenue({ date, holds });
+      });
+    return () => {
+      ignore = true;
+      window.clearTimeout(giveUp);
+      controller.abort();
+    };
+  }, [loadsVenue, step, baseUrl, companyKey, date]);
+
+  // The days and hours an event can be asked for. Read again each time their steps open, so hours
+  // booked in the meantime are no longer offered. What was read before stays on screen meanwhile.
+  const loadsAvailability = forEvent && (step === "date" || step === "time");
+  useEffect(() => {
+    if (!loadsAvailability) return;
+    const controller = new AbortController();
+    apiFetch(`${baseUrl}/public/reservations/events/${encodeURIComponent(companyKey)}/availability`, {
+      headers: JSON_HEADERS,
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(await getResponseError(res));
+        const answer = readAvailability(await res.json());
+        if (controller.signal.aborted) return;
+        if (!answer) throw new Error("Event bookings aren't open right now.");
+        setAvailability(answer);
+        setAvailabilityError("");
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setAvailabilityError(messageOf(error, "The dates did not load."));
+      });
+    return () => controller.abort();
+  }, [loadsAvailability, step, baseUrl, companyKey, availabilityTry]);
+
+  // A day or an hour that can no longer be asked for is not kept. On the hours step the day stays,
+  // and the step says that it has filled up.
+  useEffect(() => {
+    if (!availability || !eventDate || step === "success") return;
+    if (step === "date" && eventDayState(availability, eventDate) !== "open") {
+      setEventDate("");
+      setEventStart("");
+      setEventEnd("");
+    } else if (eventStart && !eventStarts(availability, eventDate).some((entry) => entry.time === eventStart && !entry.taken)) {
+      setEventStart("");
+      setEventEnd("");
+    } else if (eventEnd && !eventEnds(availability, eventDate, eventStart).some((entry) => entry.time === eventEnd)) {
+      setEventEnd("");
+    }
+  }, [availability, step, eventDate, eventStart, eventEnd]);
+
+  const mostGuests = guestLimit(availability ?? { maxGuests: preferences?.events?.maxGuests ?? null });
+  useEffect(() => {
+    setEventGuests((count) => Math.min(Math.max(count, 1), mostGuests));
+  }, [mostGuests]);
 
   useEffect(() => {
     if (stepIndex === -1) setStep(steps[0]);
@@ -482,6 +626,13 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
     setDirection(steps.indexOf(next) > stepIndex ? 1 : -1);
     setStep(next);
     setSubmitError("");
+  };
+
+  const pickKind = (next: BookingKind) => {
+    // What was noted for a table says little about an event, and the other way round.
+    if (kind && next !== kind) setDetails((current) => ({ ...current, notes: "" }));
+    setKind(next);
+    goTo("date");
   };
 
   const pickArea = (id: string) => {
@@ -627,10 +778,64 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
     }
   };
 
+  // An event is a request: the team confirms it, and only then is the venue held.
+  const submitEvent = async () => {
+    if (submitting) return;
+    if (!eventDate || !eventStart || !eventEnd) {
+      setSubmitError("Please pick the day and the hours before sending.");
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      const res = await apiFetch(`${baseUrl}/public/reservations/events/${encodeURIComponent(companyKey)}`, {
+        method: "POST",
+        headers: { ...JSON_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          date: eventDate,
+          startTime: eventStart,
+          endTime: eventEnd,
+          pax: eventGuests,
+          customerName: details.name.trim(),
+          customerMobileNumber: details.phone.trim() || undefined,
+          customerEmail: details.email.trim() || undefined,
+          notes: details.notes.trim() || undefined,
+        }),
+      });
+      if (!res.ok) throw new Error(await getResponseError(res));
+
+      const data = await res.json();
+      setEventId(data?.id != null ? String(data.id) : null);
+      moved.current = true;
+      setDirection(1);
+      setStep("success");
+      setBurst((count) => count + 1);
+    } catch (error) {
+      const message = messageOf(error, "The request did not go through. Please try again.");
+      if (/already booked/i.test(message)) {
+        // Another event was confirmed for those hours in the meantime. The hours step shows what is left.
+        moved.current = true;
+        setDirection(-1);
+        setEventStart("");
+        setEventEnd("");
+        setSubmitError("Those hours have just been booked for another event. Pick other ones.");
+        setStep("time");
+      } else setSubmitError(message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const restart = () => {
     moved.current = true;
     setDirection(-1);
-    setStep("date");
+    setStep(chooses ? "kind" : "date");
+    setKind(null);
+    setEventDate("");
+    setEventStart("");
+    setEventEnd("");
+    setEventId(null);
     setTime("");
     if (!onlyArea) setAreaId("");
     setSubmittedSlotId(null);
@@ -641,7 +846,20 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
   };
 
   const cta = ((): { label: string; disabled?: boolean; loading?: boolean; onPress?: () => void } | null => {
-    if (step === "success") return null;
+    // The choice between a table and an event is made by tapping one.
+    if (step === "success" || step === "kind") return null;
+    if (forEvent) {
+      if (step === "date") {
+        return eventDate ? { label: "Pick the hours", onPress: () => goTo("time") } : { label: "Pick a day to continue", disabled: true };
+      }
+      if (step === "time") {
+        if (!eventStart) return { label: "Pick a start time", disabled: true };
+        if (!eventEnd) return { label: "Pick an end time", disabled: true };
+        return { label: "Add your details", onPress: () => goTo("guest") };
+      }
+      if (step === "guest") return { label: "Review request", onPress: continueFromGuest };
+      return { label: submitting ? "Sending your request…" : "Send request", loading: submitting, onPress: submitEvent };
+    }
     if (step === "review") {
       const pays = rate.downpayment > 0;
       return {
@@ -679,22 +897,43 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
   const chips: SummaryChip[] = [];
   if (stepIndex > 0 && step !== "review" && step !== "success") {
     const passed = (entry: Step) => steps.includes(entry) && steps.indexOf(entry) < stepIndex;
-    chips.push(
-      { key: "date", step: "date", icon: CalendarDays, label: formatDateLabel(date), hint: "Change the day" },
-      { key: "party", step: "date", icon: Users, label: pluralize(partySize, "guest"), hint: "Change the party size" }
-    );
-    if (time && passed("time")) {
-      chips.push({ key: "time", step: "time", icon: Clock3, label: formatTimeLabel(time), hint: "Change the time" });
-    }
-    if (selectedArea && passed("area")) {
-      chips.push({ key: "area", step: "area", icon: MapPin, label: selectedArea.name, hint: "Change the area" });
-    }
-    if (selectedTable && passed("table")) {
-      chips.push({ key: "table", step: "table", icon: Armchair, label: selectedTable.name, hint: "Change the table" });
+    if (forEvent) {
+      if (eventDate && passed("date")) {
+        chips.push(
+          { key: "date", step: "date", icon: CalendarDays, label: formatEventDate(eventDate), hint: "Change the day" },
+          { key: "party", step: "date", icon: Users, label: pluralize(eventGuests, "guest"), hint: "Change the number of guests" }
+        );
+      }
+      if (eventStart && eventEnd && passed("time")) {
+        chips.push({
+          key: "time",
+          step: "time",
+          icon: Clock3,
+          label: formatEventTimes(eventStart, eventEnd),
+          hint: "Change the hours",
+        });
+      }
+    } else {
+      if (passed("date")) {
+        chips.push(
+          { key: "date", step: "date", icon: CalendarDays, label: formatDateLabel(date), hint: "Change the day" },
+          { key: "party", step: "date", icon: Users, label: pluralize(partySize, "guest"), hint: "Change the party size" }
+        );
+      }
+      if (time && passed("time")) {
+        chips.push({ key: "time", step: "time", icon: Clock3, label: formatTimeLabel(time), hint: "Change the time" });
+      }
+      if (selectedArea && passed("area")) {
+        chips.push({ key: "area", step: "area", icon: MapPin, label: selectedArea.name, hint: "Change the area" });
+      }
+      if (selectedTable && passed("table")) {
+        chips.push({ key: "table", step: "table", icon: Armchair, label: selectedTable.name, hint: "Change the table" });
+      }
     }
   }
 
-  const heads: Record<Exclude<Step, "success">, { title: string; sub?: string }> = {
+  const heads: Record<Exclude<Step, "success">, Head> = {
+    kind: { title: "What's the plan?" },
     date: { title: "Let's get you a table" },
     time: { title: "What time works?", sub: "Pick the time you'd like to arrive." },
     area: { title: "Where would you like to sit?", sub: "Pick the spot that suits your mood." },
@@ -713,6 +952,22 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
     guest: { title: "Who's the table for?", sub: "A few details so we can put the table under your name." },
     review: { title: "One last look", sub: "All good? Then let's make it official." },
   };
+  // The hours events can run, as the restaurant set them.
+  const eventOpens = availability?.startTime ?? preferences?.events?.startTime ?? "";
+  const eventCloses = availability?.endTime ?? preferences?.events?.endTime ?? "";
+  const eventHours =
+    clockMinutes(eventOpens) !== null && clockMinutes(eventCloses) !== null
+      ? ` Events here run between ${formatTimeLabel(eventOpens)} and ${formatTimeLabel(eventCloses)}${
+          eventCloses <= eventOpens ? " the next day" : ""
+        }.`
+      : "";
+  const eventHeads: Partial<Record<Step, Head>> = {
+    date: { title: "When's the big day?", sub: "Pick the day, and tell us how many are coming." },
+    time: { title: "From when to when?", sub: `The whole venue is yours for these hours.${eventHours}` },
+    guest: { title: "Who's hosting?", sub: "A few details so the team can get back to you." },
+    review: { title: "One last look", sub: "All good? Then send it over." },
+  };
+  const head = step === "success" ? null : (forEvent && eventHeads[step]) || heads[step];
 
   const companyName = company?.name?.trim() || null;
   const lastStep = steps.length - 1; // the success screen is not counted as a step
@@ -758,7 +1013,7 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
         </StateScreen>
       </Aside>
     );
-  } else if (!areas.length) {
+  } else if (!areas.length && !eventsOn) {
     screen = (
       <Aside>
         <StateScreen
@@ -825,12 +1080,12 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
               animate="center"
               exit="exit"
             >
-              {step === "date" && (
+              {stepIndex === 0 && (
                 <div className="reserve-hero">
                   <MenuBrand name={companyName ?? "Reservations"} logo={brand.logo} cover={brand.cover}>
                     <p className="reserve-hero-tag">
-                      <CalendarHeart size={15} aria-hidden />
-                      Table reservations
+                      {forEvent && !chooses ? <PartyPopper size={15} aria-hidden /> : <CalendarHeart size={15} aria-hidden />}
+                      {chooses ? "Tables & events" : forEvent ? "Private events" : "Table reservations"}
                     </p>
                     {company?.address?.trim() && (
                       <p className="reserve-hero-address">
@@ -843,7 +1098,7 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
               )}
 
               <section className={cx("reserve-step", step === "success" && "reserve-celebrate")}>
-                {step === "date" && unfinished && (
+                {stepIndex === 0 && unfinished && (
                   <a
                     className="reserve-resume"
                     href={`/reservations/confirmation/${encodeURIComponent(unfinished.slotId)}`}
@@ -861,13 +1116,71 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
                     <ArrowRight size={18} aria-hidden />
                   </a>
                 )}
-                {step !== "success" && (
-                  <StepHead {...heads[step]} level={step === "date" ? 2 : 1} focus={moved.current}>
+                {head && (
+                  <StepHead {...head} level={stepIndex === 0 ? 2 : 1} focus={moved.current}>
                     <SummaryChips chips={chips} onEdit={goTo} />
                   </StepHead>
                 )}
 
-                {step === "date" && (
+                {step === "kind" && <KindStep onPick={pickKind} />}
+
+                {step === "date" && forEvent && (
+                  <EventDateStep
+                    availability={availability}
+                    error={availabilityError}
+                    date={eventDate}
+                    guests={eventGuests}
+                    onDate={setEventDate}
+                    onGuests={setEventGuests}
+                    onRetry={() => setAvailabilityTry((count) => count + 1)}
+                  />
+                )}
+
+                {step === "time" && forEvent && availability && (
+                  <EventTimeStep
+                    availability={availability}
+                    date={eventDate}
+                    start={eventStart}
+                    end={eventEnd}
+                    onStart={(next) => {
+                      setEventStart(next);
+                      setSubmitError("");
+                    }}
+                    onEnd={(next) => {
+                      setEventEnd(next);
+                      setSubmitError("");
+                    }}
+                    onChangeDay={() => goTo("date")}
+                  />
+                )}
+
+                {step === "review" && forEvent && (
+                  <EventReviewStep
+                    company={companyName}
+                    date={eventDate}
+                    start={eventStart}
+                    end={eventEnd}
+                    guests={eventGuests}
+                    details={details}
+                    note={availability?.notes ?? preferences?.events?.notes}
+                    onEdit={goTo}
+                  />
+                )}
+
+                {step === "success" && forEvent && (
+                  <EventSuccessStep
+                    company={companyName}
+                    date={eventDate}
+                    start={eventStart}
+                    end={eventEnd}
+                    guests={eventGuests}
+                    details={details}
+                    reference={eventId}
+                    onRestart={restart}
+                  />
+                )}
+
+                {step === "date" && !forEvent && (
                   <DateStep
                     date={date}
                     dates={dates}
@@ -879,7 +1192,7 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
                   />
                 )}
 
-                {step === "time" && (
+                {step === "time" && !forEvent && (
                   <TimeStep
                     time={time}
                     times={times}
@@ -887,6 +1200,7 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
                     error={timesError}
                     today={date === todayISO}
                     nextDay={nextDay}
+                    venueNote={venueNote}
                     onTime={(next) => {
                       setTime(next);
                       setSubmitError("");
@@ -932,10 +1246,11 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
                     attempt={guestAttempt}
                     onDetails={setDetails}
                     onSubmit={continueFromGuest}
+                    copy={forEvent ? EVENT_COPY : undefined}
                   />
                 )}
 
-                {step === "review" && selectedArea && (
+                {step === "review" && !forEvent && selectedArea && (
                   <ReviewStep
                     company={companyName}
                     date={date}
@@ -951,7 +1266,7 @@ function ReservationBooking({ baseUrl, companyKey }: { baseUrl: string; companyK
                   />
                 )}
 
-                {step === "success" && selectedArea && (
+                {step === "success" && !forEvent && selectedArea && (
                   <SuccessStep
                     company={companyName}
                     date={date}

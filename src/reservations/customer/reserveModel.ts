@@ -1,5 +1,6 @@
 import type { GridRect } from "../gridLayout";
 import { apiFetch } from "../../telemetry";
+import type { EventSettings } from "./eventModel";
 
 export const TABLE_COLS = 96;
 export const TABLE_ROWS = 64;
@@ -28,7 +29,8 @@ export const BOOKING_WINDOW_DAYS = 60;
 export const MIN_PARTY_SIZE = 2;
 export const DEFAULT_MAX_PARTY_SIZE = 20;
 
-export type Step = "date" | "time" | "area" | "table" | "guest" | "review" | "success";
+/** `kind` comes first where the restaurant also takes events: a table, or the whole venue. */
+export type Step = "kind" | "date" | "time" | "area" | "table" | "guest" | "review" | "success";
 
 type Kind = "table" | "object";
 export type Shape =
@@ -91,6 +93,8 @@ export type ReservationPreferences = {
   maxPartySize?: number | null;
   preConfirmationNotes?: string | null;
   postConfirmationNotes?: string | null;
+  /** Left out by servers that know nothing of events. */
+  events?: EventSettings | null;
 };
 
 export type ReservationCompany = {
