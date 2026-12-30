@@ -101,6 +101,8 @@ export type MenuAddOnGroupAssignment = {
 export type MenuItemRow = {
   price?: number | string;
   pricePerUnit?: number | string;
+  // No price of its own: staff enter it at each sale, so guests can't order it online.
+  dynamicPrice?: boolean;
   options?: MenuItemOption[];
 };
 

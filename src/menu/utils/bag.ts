@@ -10,7 +10,8 @@ export function getBagIssues(items: OrderItem[], products: MenuItem[]) {
   const issues = new Map<string, 'unavailable' | 'changed'>();
   for (const item of items) {
     const product = catalog.get(item.productId);
-    if (!product || product.outofstock) {
+    // The server refuses online orders for items that staff price at each sale.
+    if (!product || product.outofstock || product.dynamicPrice) {
       issues.set(item.id, 'unavailable');
       continue;
     }

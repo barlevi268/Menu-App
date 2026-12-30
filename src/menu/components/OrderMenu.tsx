@@ -90,6 +90,7 @@ export default function OrderMenu({
     const expanded = expandOptions && Boolean(product.options?.length);
     const price = buildDisplayPrice(product, { showPriceRange });
     const soldOut = product.outofstock;
+    const canAdd = onAdd && !product.dynamicPrice;
     const add = (button: HTMLButtonElement) => {
       if (!onAdd || customizable) return onSelect(product);
       onAdd({ productId: id, name, image: product.image, unitPrice: getRowBasePrice(product), quantity: 1 },
@@ -115,13 +116,13 @@ export default function OrderMenu({
           {soldOut ? <span className="order-sold-out">Sold out</span> :
             !expanded && price && <span className="order-product-price">{price}</span>}
         </button>
-        {!soldOut && onAdd && (
+        {!soldOut && canAdd && (
           <button type="button" className="order-quick"
             aria-label={customizable ? `Customize ${name}` : `Add ${name} to bag`} onClick={e => add(e.currentTarget)}>
             {customizable ? <SlidersHorizontal size={18} /> : <Plus size={20} strokeWidth={2.4} />}
           </button>
         )}
-        {!soldOut && !onAdd && <ChevronRight className="shrink-0" size={18} />}
+        {!soldOut && !canAdd && <ChevronRight className="shrink-0" size={18} />}
       </div>
     );
   };

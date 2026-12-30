@@ -73,7 +73,7 @@ const ProductCard = ({
                 })()}
               </div>
             ) : (
-              <div className="bottom-3 text-sm font-bold">
+              <div className="bottom-3 text-sm font-bold dark:text-gray-100">
                 {buildDisplayPrice(product, { showPriceRange, paperView })}
               </div>
             )}

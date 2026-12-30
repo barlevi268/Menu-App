@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { CheckCircle2, CheckSquare2, Circle, Snowflake, Square, Sun, X, ZoomIn } from 'lucide-react';
 import type { MenuItem, MenuItemOption, OrderItem, OrderItemDraft } from '../types';
 import { productKey } from '../utils/bag';
-import { formatPrice, getOptionPrice, getRowBasePrice, parsePriceValue } from '../utils/pricing';
+import { buildDisplayPrice, formatPrice, getOptionPrice, getRowBasePrice, parsePriceValue } from '../utils/pricing';
 import ImageViewer from './ImageViewer';
 import OrderSheet, { QuantityControl } from './OrderSheet';
 import './CustomizeItem.css';
@@ -125,6 +125,7 @@ export default function CustomizeItem({
   const unavailable = groups.find(({ min, max, items }) => min > items.length || (max && min > max));
   let blockedReason: string | null = null;
   if (product.outofstock) blockedReason = 'This item is sold out right now.';
+  else if (product.dynamicPrice) blockedReason = 'The price of this item varies. Please ask our staff to order it.';
   else if (orderingUnavailable) blockedReason = 'Online ordering is currently unavailable.';
   else if (!onAddToOrder) blockedReason = 'You can order again when your current order is complete.';
   else if (unavailable) blockedReason = `${unavailable.name} is unavailable right now.`;
@@ -220,7 +221,7 @@ export default function CustomizeItem({
           </div>
           {variants.length === 1 && currentVariant && <p className="font-semibold">{currentVariant}</p>}
           {product.description && <p className="order-muted text-sm mt-1">{product.description}</p>}
-          {!options.length && <p className="mt-2 font-semibold">{formatPrice(priceOf())}</p>}
+          {!options.length && <p className="mt-2 font-semibold">{buildDisplayPrice(product)}</p>}
         </div>
 
         {variants.length > 1 && (

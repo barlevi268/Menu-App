@@ -31,7 +31,7 @@ const ProductLine = ({
         {hasPrice && (
           <span className="text-lg font-semibold text-gray-800 dark:text-gray-100">
             - {displayPrice}
-            <span className="text-xs align-text-top">₱</span>
+            {!product.dynamicPrice && <span className="text-xs align-text-top">₱</span>}
           </span>
         )}
       </div>

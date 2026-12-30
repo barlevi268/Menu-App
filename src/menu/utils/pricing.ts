@@ -34,8 +34,13 @@ export const getRowBasePrice = (row: MenuItemRow): number => {
   return parsePriceValue(row.price ?? row.pricePerUnit ?? 0);
 };
 
+export const ASK_STAFF_LABEL = 'Ask staff';
+
 export const buildDisplayPrice = (row: MenuItemRow, options: PriceOptions = {}) => {
   const { showPriceRange = true, paperView = false } = options;
+
+  // The server sends no price for these, which would otherwise read as ₱0.
+  if (row.dynamicPrice) return ASK_STAFF_LABEL;
 
   if (Array.isArray(row.options) && row.options.length > 0) {
     if (!showPriceRange) return '';
